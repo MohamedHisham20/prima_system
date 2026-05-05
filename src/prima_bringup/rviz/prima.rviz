@@ -1,0 +1,239 @@
+Panels:
+  - Class: rviz_common/Displays
+    Help Height: 0
+    Name: Displays
+    Property Tree Widget:
+      Expanded:
+        - /TF1
+        - /Camera Feed1
+        - /Global Map1
+        - /Global Costmap1
+        - /Local Costmap1
+        - /Global Path1
+      Splitter Ratio: 0.5
+    Tree Height: 700
+  - Class: rviz_common/Views
+    Expanded:
+      - /Current View1
+    Name: Views
+    Splitter Ratio: 0.5
+
+Visualization Manager:
+  Class: ""
+  Displays:
+    # ── TF Tree ─────────────────────────────────────────────────────────
+    - Class: rviz_default_plugins/TF
+      Enabled: true
+      Name: TF
+      Show Arrows: true
+      Show Axes: true
+      Show Names: true
+      Update Interval: 0
+      Frame Timeout: 15
+      Frames:
+        All Enabled: true
+      Marker Scale: 1.0
+      Tree:
+        {}
+
+    # ── Raw Colour Camera Feed ──────────────────────────────────────────
+    - Class: rviz_default_plugins/Image
+      Enabled: true
+      Name: Camera Feed
+      Topic:
+        Value: /oak/rgb/image_raw
+        Depth: 5
+        Durability Policy: Volatile
+        History Policy: Keep Last
+        Reliability Policy: Reliable
+      Max Value: 1.0
+      Median window: 5
+      Min Value: 0.0
+      Normalize Range: true
+      Queue Size: 2
+
+    # ── Global Map (2D Occupancy Grid from RTAB-Map) ────────────────────
+    - Class: rviz_default_plugins/Map
+      Enabled: true
+      Name: Global Map
+      Topic:
+        Value: /map
+        Depth: 5
+        Durability Policy: Transient Local
+        History Policy: Keep Last
+        Reliability Policy: Reliable
+      Alpha: 0.7
+      Color Scheme: map
+      Draw Behind: false
+      Update Topic:
+        Value: /map_updates
+        Depth: 5
+        Durability Policy: Volatile
+        History Policy: Keep Last
+        Reliability Policy: Reliable
+
+    # ── Global Costmap ──────────────────────────────────────────────────
+    - Class: rviz_default_plugins/Map
+      Enabled: true
+      Name: Global Costmap
+      Topic:
+        Value: /global_costmap/costmap
+        Depth: 5
+        Durability Policy: Volatile
+        History Policy: Keep Last
+        Reliability Policy: Reliable
+      Alpha: 0.4
+      Color Scheme: costmap
+      Draw Behind: true
+
+    # ── Local Costmap ───────────────────────────────────────────────────
+    - Class: rviz_default_plugins/Map
+      Enabled: true
+      Name: Local Costmap
+      Topic:
+        Value: /local_costmap/costmap
+        Depth: 5
+        Durability Policy: Volatile
+        History Policy: Keep Last
+        Reliability Policy: Reliable
+      Alpha: 0.4
+      Color Scheme: costmap
+      Draw Behind: true
+
+    # ── Global Path (planned by NavFn) ──────────────────────────────────
+    - Class: rviz_default_plugins/Path
+      Enabled: true
+      Name: Global Path
+      Topic:
+        Value: /plan
+        Depth: 5
+        Durability Policy: Volatile
+        History Policy: Keep Last
+        Reliability Policy: Reliable
+      Color: 0; 255; 0
+      Line Style: Lines
+      Line Width: 0.05
+      Offset:
+        X: 0.0
+        Y: 0.0
+        Z: 0.05
+      Pose Style: None
+      Buffer Length: 1
+      Alpha: 1.0
+
+    # ── base_link Marker (robot position) ───────────────────────────────
+    - Class: rviz_default_plugins/Axes
+      Enabled: true
+      Name: base_link Marker
+      Reference Frame: base_link
+      Length: 0.5
+      Radius: 0.05
+
+    # ── Goal Pose (shown as a large arrow) ──────────────────────────────
+    - Class: rviz_default_plugins/Pose
+      Enabled: true
+      Name: Navigation Goal
+      Topic:
+        Value: /goal_pose
+        Depth: 5
+        Durability Policy: Volatile
+        History Policy: Keep Last
+        Reliability Policy: Reliable
+      Color: 255; 0; 0
+      Head Length: 0.3
+      Head Radius: 0.1
+      Shaft Length: 0.8
+      Shaft Radius: 0.05
+      Alpha: 1.0
+      Axes Length: 0.3
+      Axes Radius: 0.05
+      Shape: Arrow
+
+    # ── Depth Cloud (optional, can be heavy) ────────────────────────────
+    - Class: rviz_default_plugins/PointCloud2
+      Enabled: false
+      Name: Depth Cloud
+      Topic:
+        Value: /oak/rgbd/points
+        Depth: 5
+        Durability Policy: Volatile
+        History Policy: Keep Last
+        Reliability Policy: Reliable
+      Size (Pixels): 2
+      Style: Flat Squares
+      Color Transformer: AxisColor
+      Axis: Z
+      Use Fixed Frame: true
+      Alpha: 1.0
+      Decay Time: 0.0
+      Max Color: 255; 255; 255
+      Min Color: 0; 0; 0
+
+  Enabled: true
+  Global Options:
+    Background Color: 48; 48; 48
+    Fixed Frame: map
+    Frame Rate: 30
+
+  Name: root
+
+  Tools:
+    - Class: rviz_default_plugins/Interact
+      Hide Inactive Objects: true
+    - Class: rviz_default_plugins/MoveCamera
+    - Class: rviz_default_plugins/Select
+    - Class: rviz_default_plugins/FocusCamera
+    - Class: rviz_default_plugins/Measure
+      Line color: 128; 128; 0
+    - Class: rviz_default_plugins/SetInitialPose
+      Topic:
+        Value: /initialpose
+        Depth: 5
+        Durability Policy: Volatile
+        History Policy: Keep Last
+        Reliability Policy: Reliable
+    - Class: rviz_default_plugins/SetGoal
+      Topic:
+        Value: /goal_pose
+        Depth: 5
+        Durability Policy: Volatile
+        History Policy: Keep Last
+        Reliability Policy: Reliable
+
+  Value: true
+
+  Views:
+    Current:
+      Class: rviz_default_plugins/ThirdPersonFollower
+      Distance: 15.0
+      Enable Stereo Rendering:
+        Stereo Eye Separation: 0.06
+        Stereo Focal Distance: 1.0
+        Swap Stereo Eyes: false
+        Value: false
+      Focal Point:
+        X: 0.0
+        Y: 0.0
+        Z: 0.0
+      Focal Shape Fixed Size: true
+      Focal Shape Size: 0.05
+      Invert Z Axis: false
+      Name: Current View
+      Near Clip Distance: 0.01
+      Pitch: 0.6
+      Target Frame: base_link
+      Yaw: 3.14
+    Saved: ~
+
+Window Geometry:
+  Camera Feed:
+    collapsed: false
+  Displays:
+    collapsed: false
+  Height: 1000
+  Width: 1600
+  X: 100
+  Y: 100
+  Hide Left Dock: false
+  Hide Right Dock: true
+  QMainWindow State: "000000ff00000000fd000000020000000000000156000002c8fc0200000002fb000000100044006900730070006c006100790073010000003d000001c40000010400fffffffb00000018004300610060006500720061002000460065006500640100000207000000fe0000005400ffffff00000003000005c00000003dfc0100000001fb0000000a00560069006500770073030000004e00000080000002e1000001970000000000000000000002c800000004000000040000000800000008fc0000000100000002000000010000000a0054006f006f006c00730100000000ffffffff0000000000000000"

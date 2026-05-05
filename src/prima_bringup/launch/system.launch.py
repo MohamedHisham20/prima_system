@@ -1,0 +1,136 @@
+"""
+system.launch.py
+──────────────────────────────────────────────────────────────────────────────
+Package : prima_bringup
+Purpose : Master launch file for the PRIMA wearable navigation system.
+          Orchestrates all subsystems in the correct order:
+
+          1. Camera + SLAM    (prima_perception)
+          2. Navigation stack (prima_navigation)
+          3. RViz2            (optional, for development)
+          4. Rosbridge        (for React/VR frontend)
+
+Usage:
+  ros2 launch prima_bringup system.launch.py
+  ros2 launch prima_bringup system.launch.py use_rviz:=false
+  ros2 launch prima_bringup system.launch.py use_rosbridge:=true
+"""
+
+from launch import LaunchDescription
+from launch.actions import (
+    DeclareLaunchArgument,
+    IncludeLaunchDescription,
+    LogInfo,
+    TimerAction,
+)
+from launch.conditions import IfCondition
+from launch.launch_description_sources import PythonLaunchDescriptionSource
+from launch.substitutions import LaunchConfiguration, PathJoinSubstitution
+
+from launch_ros.actions import Node
+from launch_ros.substitutions import FindPackageShare
+
+
+def generate_launch_description() -> LaunchDescription:
+
+    # ─── Launch arguments ───────────────────────────────────────────────
+    arg_use_rviz = DeclareLaunchArgument(
+        "use_rviz", default_value="true",
+        description="Launch RViz2 with the PRIMA config.",
+    )
+    arg_use_rosbridge = DeclareLaunchArgument(
+        "use_rosbridge", default_value="false",
+        description="Start rosbridge_websocket for the React frontend.",
+    )
+    arg_camera_name = DeclareLaunchArgument(
+        "camera_name", default_value="oak",
+        description="Namespace for the OAK-D driver topics.",
+    )
+
+    # ─── Package shares ─────────────────────────────────────────────────
+    bringup_share     = FindPackageShare("prima_bringup")
+    perception_share  = FindPackageShare("prima_perception")
+    navigation_share  = FindPackageShare("prima_navigation")
+
+    rviz_config = PathJoinSubstitution([bringup_share, "rviz", "prima.rviz"])
+
+    # =====================================================================
+    #  1. Perception: Camera + SLAM (immediate)
+    # =====================================================================
+    perception_launch = IncludeLaunchDescription(
+        PythonLaunchDescriptionSource(
+            PathJoinSubstitution(
+                [perception_share, "launch", "camera_slam.launch.py"]
+            )
+        ),
+        launch_arguments={
+            "camera_name": LaunchConfiguration("camera_name"),
+        }.items(),
+    )
+
+    # =====================================================================
+    #  2. Navigation: Nav2 + Goal Setter (delayed 8 s for SLAM)
+    # =====================================================================
+    navigation_launch = TimerAction(
+        period=8.0,
+        actions=[
+            IncludeLaunchDescription(
+                PythonLaunchDescriptionSource(
+                    PathJoinSubstitution(
+                        [navigation_share, "launch", "navigation.launch.py"]
+                    )
+                ),
+            ),
+        ],
+    )
+
+    # =====================================================================
+    #  3. RViz2 (optional)
+    # =====================================================================
+    rviz2_node = Node(
+        condition=IfCondition(LaunchConfiguration("use_rviz")),
+        package="rviz2",
+        executable="rviz2",
+        name="rviz2",
+        output="screen",
+        arguments=["-d", rviz_config],
+    )
+
+    # =====================================================================
+    #  4. Rosbridge (optional, for React/VR team)
+    # =====================================================================
+    rosbridge_node = Node(
+        condition=IfCondition(LaunchConfiguration("use_rosbridge")),
+        package="rosbridge_server",
+        executable="rosbridge_websocket",
+        name="rosbridge_websocket",
+        output="screen",
+        parameters=[{"port": 9090}],
+    )
+
+    # ─── Banner ─────────────────────────────────────────────────────────
+    banner = LogInfo(
+        msg=[
+            "\n",
+            "╔══════════════════════════════════════════════════════════╗\n",
+            "║   PRIMA  –  Wearable Navigation System (MVP)           ║\n",
+            "╠══════════════════════════════════════════════════════════╣\n",
+            "║  Camera  : OAK-D Pro (depthai-ros v3)                  ║\n",
+            "║  SLAM    : RTAB-Map RGB-D (visual odom + mapping)      ║\n",
+            "║  Nav     : Nav2 (NavFn + DWB)                          ║\n",
+            "║  Bridge  : rosbridge_suite (port 9090)                 ║\n",
+            "╚══════════════════════════════════════════════════════════╝\n",
+        ]
+    )
+
+    # ─── Assemble ───────────────────────────────────────────────────────
+    return LaunchDescription([
+        arg_use_rviz,
+        arg_use_rosbridge,
+        arg_camera_name,
+        banner,
+        perception_launch,
+        navigation_launch,
+        rviz2_node,
+        rosbridge_node,
+    ])

@@ -1,0 +1,45 @@
+# =============================================================================
+# prima_perception/config/oak_params.yaml
+# OAK-D Pro camera parameters for depthai_ros_driver v3
+#
+# Loaded by: camera_slam.launch.py → rgbd_pcl.launch.py → driver.launch.py
+# Namespace: /oak
+# =============================================================================
+
+/oak:
+  ros__parameters:
+
+    # ── Pipeline ──────────────────────────────────────────────────────────
+    pipeline_gen:
+      i_nn_type: none
+      i_enable_rgbd: true
+      i_pipeline_type: rgbd
+
+    # ── Camera (global / device-level) ────────────────────────────────────
+    camera:
+      i_sync_threshold: 10
+      i_update_ros_base_time_on_ros_msg: true
+
+      # IR dot projector for textureless surfaces (walls, floors)
+      i_enable_ir: true
+      i_ir_projector_power: 800
+
+    # ── RGB (colour camera) ──────────────────────────────────────────────
+    rgb:
+      i_synced: true
+      i_fps: 15.0
+
+    # ── Stereo (depth engine) ────────────────────────────────────────────
+    stereo:
+      i_synced: true
+      i_align_depth: true
+      i_fps: 15.0
+      i_lr_check: true
+      i_extended_disp: true
+      i_depth_preset: DEFAULT
+
+    # ── IMU ──────────────────────────────────────────────────────────────
+    imu:
+      i_enable: true
+      i_sync_method: 'LINEAR_INTERPOLATE_GYRO'
+      i_message_type: 'IMU'

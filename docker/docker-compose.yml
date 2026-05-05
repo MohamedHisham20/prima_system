@@ -1,0 +1,35 @@
+# =============================================================================
+# PRIMA System – Docker Compose (Development)
+# =============================================================================
+# Usage:
+#   docker compose build        # Build the image
+#   docker compose up -d        # Start the container
+#   docker compose exec prima bash  # Drop into the ROS 2 shell
+# =============================================================================
+
+services:
+  prima:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: prima_ros2
+    stdin_open: true
+    tty: true
+    privileged: true
+
+    # ── Networking (host mode for ROS 2 DDS discovery) ──────────────────
+    network_mode: host
+
+    # ── Mount workspace source + USB + X11 ──────────────────────────────
+    volumes:
+      - ../src:/ros2_ws/src
+      - /dev/bus/usb:/dev/bus/usb
+      - /tmp/.X11-unix:/tmp/.X11-unix:rw
+
+    # ── GUI forwarding (RViz2) ──────────────────────────────────────────
+    environment:
+      - DISPLAY=${DISPLAY}
+      - QT_X11_NO_MITSHM=1
+      - ROS_DOMAIN_ID=0
+
+    command: bash

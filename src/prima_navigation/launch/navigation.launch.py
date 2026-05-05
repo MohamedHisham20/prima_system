@@ -1,0 +1,73 @@
+"""
+navigation.launch.py
+──────────────────────────────────────────────────────────────────────────────
+Package : prima_navigation
+Purpose : Launch the Nav2 stack and the startup_goal_setter node.
+
+Expects that prima_perception is already running and producing:
+  - /map, /odom, /scan, TF tree (map → odom → base_link → oak → …)
+
+Startup sequence:
+  1. Nav2 navigation stack        (immediate)
+  2. startup_goal_setter          (delayed 7 s for Nav2 to fully activate)
+"""
+
+import os
+
+from ament_index_python.packages import get_package_share_directory
+
+from launch import LaunchDescription
+from launch.actions import IncludeLaunchDescription, TimerAction
+from launch.launch_description_sources import PythonLaunchDescriptionSource
+from launch.substitutions import PathJoinSubstitution
+
+from launch_ros.actions import Node
+from launch_ros.substitutions import FindPackageShare
+
+
+def generate_launch_description() -> LaunchDescription:
+
+    nav_share = FindPackageShare("prima_navigation")
+
+    nav2_params_file = PathJoinSubstitution(
+        [nav_share, "config", "nav2_params.yaml"]
+    )
+
+    # =====================================================================
+    #  1. Nav2 Navigation Stack
+    # =====================================================================
+    nav2_launch = IncludeLaunchDescription(
+        PythonLaunchDescriptionSource(
+            os.path.join(
+                get_package_share_directory("nav2_bringup"),
+                "launch",
+                "navigation_launch.py",
+            )
+        ),
+        launch_arguments={
+            "params_file":     nav2_params_file,
+            "use_sim_time":    "false",
+            "autostart":       "true",
+            "use_composition":  "False",
+        }.items(),
+    )
+
+    # =====================================================================
+    #  2. Startup Goal Setter (delayed 7 s for Nav2 activation)
+    # =====================================================================
+    goal_setter = TimerAction(
+        period=7.0,
+        actions=[
+            Node(
+                package="prima_navigation",
+                executable="startup_goal_setter",
+                name="startup_goal_setter",
+                output="screen",
+            ),
+        ],
+    )
+
+    return LaunchDescription([
+        nav2_launch,
+        goal_setter,
+    ])
