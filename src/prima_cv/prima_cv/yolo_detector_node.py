@@ -1,0 +1,431 @@
+#!/usr/bin/env python3
+"""
+prima_cv – YOLOv8 obstacle detection node.
+
+Subscribes to:
+  - /oak/rgb/image_raw (sensor_msgs/Image)
+  - /oak/stereo/image_raw (sensor_msgs/Image) [optional, for depth]
+  - /oak/rgb/camera_info (sensor_msgs/CameraInfo)
+
+Publishes:
+  - /yolo/detections (std_msgs/String JSON)
+  - /yolo/markers (visualization_msgs/MarkerArray) [optional]
+"""
+
+import json
+import time
+from pathlib import Path
+from typing import List, Optional
+
+import cv2
+import numpy as np
+import rclpy
+from rclpy.node import Node
+from rclpy.qos import QoSProfile, ReliabilityPolicy, HistoryPolicy
+
+from sensor_msgs.msg import Image, CameraInfo
+from std_msgs.msg import String, Header
+from visualization_msgs.msg import Marker, MarkerArray
+from geometry_msgs.msg import Point, Pose, Quaternion, Vector3
+from cv_bridge import CvBridge
+
+from .depth_processor import DepthProcessor
+
+
+class YoloDetectorNode(Node):
+    """
+    ROS2 node for YOLOv8 obstacle detection with depth integration.
+    """
+
+    def __init__(self):
+        super().__init__("yolo_detector")
+
+        # ── Parameters ──────────────────────────────────────────────
+        self.declare_parameter("model_path", "yolov8n.pt")
+        self.declare_parameter("confidence_threshold", 0.5)
+        self.declare_parameter("nms_iou_threshold", 0.45)
+        self.declare_parameter("publish_markers", True)
+        self.declare_parameter("marker_lifetime_sec", 0.5)
+        self.declare_parameter("target_classes", [""])  # empty = all classes
+        self.declare_parameter("device", "cuda:0")  # 'cpu', 'cuda:0', '0'
+        self.declare_parameter("input_size", 640)
+        self.declare_parameter("enable_depth", True)
+        self.declare_parameter("depth_topic", "/oak/stereo/image_raw")
+        self.declare_parameter("rgb_topic", "/oak/rgb/image_raw")
+        self.declare_parameter("camera_info_topic", "/oak/rgb/camera_info")
+        self.declare_parameter("use_tensorrt", False)
+        self.declare_parameter("tensorrt_engine_path", "")
+
+        self.model_path = self.get_parameter("model_path").value
+        self.conf_thresh = self.get_parameter("confidence_threshold").value
+        self.nms_iou = self.get_parameter("nms_iou_threshold").value
+        self.publish_markers = self.get_parameter("publish_markers").value
+        self.marker_lifetime = self.get_parameter("marker_lifetime_sec").value
+        self.target_classes = self.get_parameter("target_classes").value
+        self.device = self.get_parameter("device").value
+        self.input_size = self.get_parameter("input_size").value
+        self.enable_depth = self.get_parameter("enable_depth").value
+        self.use_tensorrt = self.get_parameter("use_tensorrt").value
+        self.trt_engine_path = self.get_parameter("tensorrt_engine_path").value
+
+        # ── State ───────────────────────────────────────────────────
+        self.bridge = CvBridge()
+        self.depth_processor = DepthProcessor()
+        self.latest_depth: Optional[np.ndarray] = None
+        self.latest_camera_info: Optional[dict] = None
+        self.frame_id = "oak_rgb_camera_optical_frame"
+        self.model = None
+        self.class_names = []
+
+        # Performance tracking
+        self.inference_times = []
+        self.frame_count = 0
+        self.start_time = time.monotonic()
+
+        # ── QoS ─────────────────────────────────────────────────────
+        # Best effort for camera (matches depthai_ros_driver default)
+        qos_best_effort = QoSProfile(
+            reliability=ReliabilityPolicy.BEST_EFFORT,
+            history=HistoryPolicy.KEEP_LAST,
+            depth=5,
+        )
+        qos_reliable = QoSProfile(
+            reliability=ReliabilityPolicy.RELIABLE,
+            history=HistoryPolicy.KEEP_LAST,
+            depth=10,
+        )
+
+        # ── Publishers ──────────────────────────────────────────────
+        self.det_pub = self.create_publisher(String, "/yolo/detections", qos_reliable)
+        if self.publish_markers:
+            self.marker_pub = self.create_publisher(
+                MarkerArray, "/yolo/markers", qos_reliable
+            )
+            self.get_logger().info("MarkerArray publisher enabled on /yolo/markers")
+
+        # ── Subscribers ─────────────────────────────────────────────
+        rgb_topic = self.get_parameter("rgb_topic").value
+        self.rgb_sub = self.create_subscription(
+            Image,
+            rgb_topic,
+            self._rgb_callback,
+            qos_best_effort,
+        )
+        self.get_logger().info(f"Subscribed to RGB: {rgb_topic}")
+
+        if self.enable_depth:
+            depth_topic = self.get_parameter("depth_topic").value
+            self.depth_sub = self.create_subscription(
+                Image,
+                depth_topic,
+                self._depth_callback,
+                qos_best_effort,
+            )
+            self.get_logger().info(f"Subscribed to Depth: {depth_topic}")
+
+        cam_info_topic = self.get_parameter("camera_info_topic").value
+        self.info_sub = self.create_subscription(
+            CameraInfo,
+            cam_info_topic,
+            self._camera_info_callback,
+            qos_best_effort,
+        )
+
+        # ── Model Loading ───────────────────────────────────────────
+        self._load_model()
+
+        self.get_logger().info("✅ YOLO detector node initialized")
+
+    # ═══════════════════════════════════════════════════════════════
+    #  MODEL LOADING
+    # ═══════════════════════════════════════════════════════════════
+
+    def _load_model(self):
+        """Load YOLOv8 model (PyTorch or TensorRT)."""
+        try:
+            from ultralytics import YOLO
+        except ImportError:
+            self.get_logger().error(
+                "ultralytics not installed. Run: pip install ultralytics"
+            )
+            raise
+
+        model_path = self.model_path
+
+        # Auto-download if just a name like 'yolov8n.pt'
+        if not Path(model_path).exists() and not model_path.endswith(".pt"):
+            model_path = f"{model_path}.pt"
+
+        self.get_logger().info(f"Loading YOLO model: {model_path} on {self.device}")
+
+        if self.use_tensorrt and self.trt_engine_path:
+            # TensorRT path for Jetson optimization
+            trt_path = Path(self.trt_engine_path)
+            if trt_path.exists():
+                self.get_logger().info(f"Loading TensorRT engine: {trt_path}")
+                self.model = YOLO(str(trt_path))
+            else:
+                self.get_logger().warn(
+                    f"TensorRT engine not found at {trt_path}, falling back to PyTorch"
+                )
+                self.model = YOLO(model_path)
+                # Optionally export to TensorRT here
+                # self.model.export(format="engine", device=self.device)
+        else:
+            self.model = YOLO(model_path)
+
+        # Warmup
+        dummy = np.zeros((self.input_size, self.input_size, 3), dtype=np.uint8)
+        self.model.predict(dummy, verbose=False, device=self.device)
+        self.class_names = self.model.names
+
+        self.get_logger().info(
+            f"Model loaded. Classes: {len(self.class_names)}. "
+            f"Target filter: {self.target_classes if self.target_classes[0] else 'ALL'}"
+        )
+
+    # ═══════════════════════════════════════════════════════════════
+    #  CALLBACKS
+    # ═══════════════════════════════════════════════════════════════
+
+    def _camera_info_callback(self, msg: CameraInfo):
+        """Cache camera intrinsics for 3D deprojection."""
+        if self.latest_camera_info is None:
+            self.latest_camera_info = {
+                "K": msg.k,
+                "D": msg.d,
+                "width": msg.width,
+                "height": msg.height,
+                "distortion_model": msg.distortion_model,
+            }
+            self.frame_id = msg.header.frame_id or self.frame_id
+            self.get_logger().info(f"Camera info received. Frame: {self.frame_id}")
+
+    def _depth_callback(self, msg: Image):
+        """Cache latest depth image."""
+        try:
+            cv_depth = self.bridge.imgmsg_to_cv2(msg, desired_encoding="passthrough")
+            self.latest_depth = cv_depth
+        except Exception as e:
+            self.get_logger().warn(f"Depth conversion error: {e}")
+
+    def _rgb_callback(self, msg: Image):
+        """Main processing loop triggered by RGB frames."""
+        t_start = time.monotonic()
+
+        # Convert ROS image to OpenCV
+        try:
+            cv_image = self.bridge.imgmsg_to_cv2(msg, desired_encoding="bgr8")
+        except Exception as e:
+            self.get_logger().error(f"Image conversion failed: {e}")
+            return
+
+        # Run inference
+        detections = self._run_inference(cv_image)
+
+        # Enrich with depth if available
+        if self.enable_depth and self.latest_depth is not None:
+            detections = self.depth_processor.get_depth_for_detections(
+                self.latest_depth, detections, self.latest_camera_info
+            )
+
+        # Build and publish JSON message
+        timestamp = msg.header.stamp.sec + msg.header.stamp.nanosec * 1e-9
+        payload = {
+            "timestamp": timestamp,
+            "frame_id": self.frame_id,
+            "image_width": cv_image.shape[1],
+            "image_height": cv_image.shape[0],
+            "detections": detections,
+        }
+
+        json_msg = String()
+        json_msg.data = json.dumps(payload, default=str)
+        self.det_pub.publish(json_msg)
+
+        # Publish markers for RViz
+        if self.publish_markers:
+            markers = self._create_markers(detections, msg.header)
+            self.marker_pub.publish(MarkerArray(markers=markers))
+
+        # Performance logging
+        inference_time = (time.monotonic() - t_start) * 1000
+        self.inference_times.append(inference_time)
+        self.frame_count += 1
+
+        if self.frame_count % 30 == 0:
+            elapsed = time.monotonic() - self.start_time
+            fps = self.frame_count / elapsed
+            avg_latency = np.mean(self.inference_times[-30:])
+            self.get_logger().info(
+                f"FPS: {fps:.1f} | Latency: {avg_latency:.1f}ms | "
+                f"Detections: {len(detections)}"
+            )
+
+    # ═══════════════════════════════════════════════════════════════
+    #  INFERENCE
+    # ═══════════════════════════════════════════════════════════════
+
+    def _run_inference(self, image: np.ndarray) -> List[dict]:
+        """
+        Run YOLOv8 inference and return standardized detection dicts.
+        """
+        results = self.model.predict(
+            image,
+            conf=self.conf_thresh,
+            iou=self.nms_iou,
+            imgsz=self.input_size,
+            verbose=False,
+            device=self.device,
+        )
+
+        detections = []
+        if len(results) == 0 or results[0].boxes is None:
+            return detections
+
+        boxes = results[0].boxes
+        for box in boxes:
+            cls_id = int(box.cls.item())
+            label = self.class_names.get(cls_id, str(cls_id))
+            conf = float(box.conf.item())
+
+            # Filter by target classes if specified
+            if self.target_classes[0] and label not in self.target_classes:
+                continue
+
+            # Convert xyxy tensor to list
+            xyxy = box.xyxy[0].cpu().numpy().astype(int)
+            x1, y1, x2, y2 = xyxy.tolist()
+
+            detections.append(
+                {
+                    "label": label,
+                    "confidence": round(conf, 3),
+                    "bbox": [int(x1), int(y1), int(x2), int(y2)],
+                    "class_id": cls_id,
+                }
+            )
+
+        return detections
+
+    # ═══════════════════════════════════════════════════════════════
+    #  VISUALIZATION
+    # ═══════════════════════════════════════════════════════════════
+
+    def _create_markers(
+        self, detections: List[dict], header: Header
+    ) -> List[Marker]:
+        """Create RViz markers for detected obstacles."""
+        markers = []
+        now = self.get_clock().now().to_msg()
+
+        for i, det in enumerate(detections):
+            marker = Marker()
+            marker.header = header
+            marker.header.stamp = now
+            marker.ns = "yolo_detections"
+            marker.id = i
+            marker.type = Marker.CUBE
+            marker.action = Marker.ADD
+            marker.lifetime.sec = int(self.marker_lifetime)
+            marker.lifetime.nanosec = int((self.marker_lifetime % 1) * 1e9)
+
+            # Position: use 3D position if available, else project forward
+            pos_3d = det.get("position_3d")
+            if pos_3d:
+                marker.pose.position = Point(
+                    x=pos_3d["x"], y=pos_3d["y"], z=pos_3d["z"]
+                )
+            else:
+                # Fallback: place at 2m forward (approximate)
+                marker.pose.position = Point(x=2.0, y=0.0, z=0.5)
+
+            # Size based on class heuristic (or default)
+            size = self._estimate_object_size(det["label"])
+            marker.scale = Vector3(x=size[0], y=size[1], z=size[2])
+
+            # Color based on class
+            color = self._get_class_color(det["label"])
+            marker.color.r = color[0]
+            marker.color.g = color[1]
+            marker.color.b = color[2]
+            marker.color.a = 0.6
+
+            # Text label above the box
+            text_marker = Marker()
+            text_marker.header = marker.header
+            text_marker.ns = "yolo_labels"
+            text_marker.id = i + 1000
+            text_marker.type = Marker.TEXT_VIEW_FACING
+            text_marker.action = Marker.ADD
+            text_marker.lifetime = marker.lifetime
+            text_marker.pose.position = Point(
+                x=marker.pose.position.x,
+                y=marker.pose.position.y,
+                z=marker.pose.position.z + size[2] / 2 + 0.1,
+            )
+            text_marker.scale.z = 0.15  # Text size
+            text_marker.color = ColorRGBA(r=1.0, g=1.0, b=1.0, a=1.0)
+            depth_str = (
+                f"{det['depth_m']:.1f}m" if det.get("depth_m") else "?"
+            )
+            text_marker.text = f"{det['label']} {det['confidence']:.0%} {depth_str}"
+
+            markers.append(marker)
+            markers.append(text_marker)
+
+        # Clear previous markers if no detections
+        if not detections:
+            del_marker = Marker()
+            del_marker.header = header
+            del_marker.header.stamp = now
+            del_marker.ns = "yolo_detections"
+            del_marker.id = 0
+            del_marker.action = Marker.DELETEALL
+            markers.append(del_marker)
+
+        return markers
+
+    def _estimate_object_size(self, label: str) -> tuple:
+        """Rough size estimates for common obstacle classes (meters)."""
+        sizes = {
+            "person": (0.5, 0.3, 1.7),
+            "chair": (0.4, 0.4, 0.9),
+            "table": (0.8, 0.6, 0.7),
+            "door": (0.9, 0.1, 2.0),
+            "stairs": (1.0, 0.3, 0.2),
+            "car": (2.0, 1.0, 1.5),
+            "bicycle": (1.5, 0.5, 1.0),
+            "motorcycle": (1.8, 0.7, 1.2),
+        }
+        return sizes.get(label, (0.5, 0.5, 0.5))
+
+    def _get_class_color(self, label: str) -> tuple:
+        """Distinct colors for visualization."""
+        colors = {
+            "person": (0.2, 0.8, 0.2),  # Green
+            "chair": (0.9, 0.6, 0.1),  # Orange
+            "table": (0.6, 0.4, 0.2),  # Brown
+            "door": (0.3, 0.3, 0.9),  # Blue
+            "stairs": (0.9, 0.2, 0.2),  # Red
+            "car": (0.2, 0.5, 0.9),  # Blue
+            "bicycle": (0.8, 0.2, 0.8),  # Purple
+            "potted plant": (0.2, 0.9, 0.2), # Light Green
+        }
+        return colors.get(label, (0.5, 0.5, 0.5))
+
+
+def main(args=None):
+    rclpy.init(args=args)
+    node = YoloDetectorNode()
+    try:
+        rclpy.spin(node)
+    except KeyboardInterrupt:
+        node.get_logger().info("Shutting down YOLO detector")
+    finally:
+        node.destroy_node()
+        rclpy.shutdown()
+
+
+if __name__ == "__main__":
+    main()

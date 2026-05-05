@@ -1,0 +1,23 @@
+# Terminal 1: Build workspace
+cd /ros2_ws
+colcon build --symlink-install --packages-select prima_cv
+source install/setup.bash
+
+# Terminal 2: Run with camera
+ros2 launch prima_cv yolo_detector.launch.py
+
+# Terminal 3: Test offline with video file (no camera needed)
+ros2 run prima_cv test_image_pub --ros-args -p source:=/path/to/video.mp4 -p publish_depth:=true
+
+# Terminal 4: View detections
+ros2 topic echo /yolo/detections
+ros2 topic hz /yolo/detections
+
+# Terminal 5: View markers in RViz
+# Add MarkerArray display, topic: /yolo/markers
+
+### FOR JETSON
+TensorRT on Jetson: Once you have the Jetson ready, run this once to export:
+from ultralytics import YOLO
+model = YOLO("yolov8n.pt")
+model.export(format="engine", device=0, half=True)  # FP16 for Jetson
