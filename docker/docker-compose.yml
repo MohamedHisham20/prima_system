@@ -20,6 +20,17 @@ services:
     # ── Networking (host mode for ROS 2 DDS discovery) ──────────────────
     network_mode: host
 
+    # ── UNIVERSAL GPU SUPPORT ───────────────────────────────────────────
+    # This block is ignored on laptops without NVIDIA drivers but 
+    # activates the GPU automatically on the Jetson Orin.
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu, utility, compute, video]
+
     # ── Mount workspace source + USB + X11 ──────────────────────────────
     volumes:
       - ../src:/ros2_ws/src
@@ -32,5 +43,8 @@ services:
       - QT_X11_NO_MITSHM=1
       - ROS_DOMAIN_ID=0
       - DEPTHAI_WATCHDOG=0
+      # Pass GPU info to the container
+      - NVIDIA_VISIBLE_DEVICES=all
+      - NVIDIA_DRIVER_CAPABILITIES=all
 
     command: bash
