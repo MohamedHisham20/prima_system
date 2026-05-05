@@ -60,6 +60,85 @@ prima_system/
 
 5. **Rosbridge is optional** — controlled via `use_rosbridge:=true` launch argument, off by default.
 
+---
+
+### 🚀 How to Run the PRIMA System
+
+Follow these steps exactly to build the Docker environment, compile the ROS 2 workspace, and launch the navigation stack with RViz.
+
+#### Step 1: Host Machine Preparation (Permissions)
+Open a terminal on your Ubuntu laptop. Before doing anything, you need to apply your Docker user permissions and unlock your screen so the container can open the RViz UI.
+
+```bash
+# Navigate to the docker folder
+cd /media/hisham/Volume/Eng/SBE/gp/ROS/prima_system/docker
+
+# 1. Apply your Docker group permissions to this terminal window
+newgrp docker
+
+# 2. Grant Docker permission to open graphical windows (for RViz)
+xhost +local:docker
+```
+
+#### Step 2: Build and Start the Environment
+Tear down any old containers, build the fresh image (with the Luxonis ROS 2 Testing packages), and start it in the background.
+
+```bash
+# 1. Clean up any previous broken containers
+docker compose down
+
+# 2. Build the ROS 2 image (this uses the cached layers if already built)
+docker compose build
+
+# 3. Start the container in the background with USB and Network privileges
+docker compose up -d
+```
+
+#### Step 3: Enter the Container and Compile
+Drop into the isolated ROS 2 environment to compile your team's custom packages.
+
+```bash
+# 1. Open an interactive shell inside the container
+docker compose exec prima bash
+
+# 2. Compile the workspace (this skips building if files haven't changed)
+colcon build --symlink-install
+
+# 3. Source the newly built packages so ROS 2 can find them
+source install/setup.bash
+```
+
+#### Step 4: Plug in Hardware and Launch
+**⚠️ IMPORTANT:** Plug the OAK-D Pro camera into a high-speed blue USB 3.0 port on your laptop *before* running this command. Point the camera at the middle of your room so it can find visual tracking features.
+
+```bash
+# Launch the master orchestrator!
+ros2 launch prima_bringup system.launch.py
+```
+
+### Expected Behavior
+1. The terminal will print the PRIMA banner.
+2. The OAK-D Pro's red IR lasers will turn on.
+3. The Visual SLAM algorithm will lock onto the room (Quality score > 100).
+4. After an 8-second delay, the Nav2 behavior servers will activate.
+5. RViz2 will pop up on your screen showing the 3D point cloud, the robot's footprint, and the global costmap!
+
+#### Troubleshooting: if RViz2 didn't open, try this command:
+
+```bash
+ros2 launch prima_bringup system.launch.py use_rviz:=false
+```
+and in another terminal on host:
+```bash
+xhost +local:docker
+cd <path_to_prima_system>/docker
+docker compose exec prima bash
+source install/setup.bash
+rviz2 -d <path_to_prima_system>/src/prima_bringup/rviz/prima.rviz
+```
+
+---
+
 ## Next Steps
 
 - [ ] `cd docker && docker compose build` to verify the Docker image builds

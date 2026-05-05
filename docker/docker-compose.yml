@@ -23,7 +23,7 @@ services:
     # ── Mount workspace source + USB + X11 ──────────────────────────────
     volumes:
       - ../src:/ros2_ws/src
-      - /dev/bus/usb:/dev/bus/usb
+      - /dev:/dev
       - /tmp/.X11-unix:/tmp/.X11-unix:rw
 
     # ── GUI forwarding (RViz2) ──────────────────────────────────────────
@@ -31,5 +31,6 @@ services:
       - DISPLAY=${DISPLAY}
       - QT_X11_NO_MITSHM=1
       - ROS_DOMAIN_ID=0
+      - DEPTHAI_WATCHDOG=0
 
     command: bash

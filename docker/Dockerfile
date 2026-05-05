@@ -34,13 +34,14 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     ros-humble-rviz2 \
     && rm -rf /var/lib/apt/lists/*
 
-# ── DepthAI ROS v3 (from Luxonis apt repo) ─────────────────────────────────
-RUN apt-get update && apt-get install -y --no-install-recommends \
-    ros-humble-depthai-ros \
-    && rm -rf /var/lib/apt/lists/*
+# ── DepthAI ROS v3 (from ROS 2 Testing Repo) ─────────────────────────────────
+RUN apt-get update && apt-get install -y --no-install-recommends ros2-testing-apt-source && \
+    apt-get update && apt-get install -y --no-install-recommends ros-humble-depthai-ros-v3 && \
+    rm -rf /var/lib/apt/lists/*
 
 # ── USB rules for OAK-D cameras ────────────────────────────────────────────
-RUN echo 'SUBSYSTEM=="usb", ATTRS{idVendor}=="03e7", MODE="0666"' \
+RUN mkdir -p /etc/udev/rules.d/ && \
+    echo 'SUBSYSTEM=="usb", ATTRS{idVendor}=="03e7", MODE="0666"' \
     > /etc/udev/rules.d/80-movidius.rules
 
 # ── Workspace setup ────────────────────────────────────────────────────────

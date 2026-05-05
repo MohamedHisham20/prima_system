@@ -147,7 +147,61 @@ ros2 bag play bags/hallway_walk_01 --clock
 
 ## 🐳 Docker Setup (New Team Member Onboarding)
 
-### Prerequisites
+### Prerequisites (installing docker)
+
+
+## 🐳 Docker Installation Guide (Ubuntu), if you dont have docker installed
+
+**⚠️ CRITICAL WARNING:** Do NOT install Docker using `sudo snap install docker` or the default Ubuntu `docker.io` package. The Snap version uses strict sandboxing that will block the container from accessing your hard drive files and the USB OAK-D camera. You MUST install the Official Docker Engine using the steps below.
+
+### Step 1: Add Docker's Official GPG Key
+Open your terminal and run these commands to securely add the official Docker repository to your computer:
+
+```bash
+sudo apt-get update
+sudo apt-get install ca-certificates curl
+sudo install -m 0755 -d /etc/apt/keyrings
+sudo curl -fsSL [https://download.docker.com/linux/ubuntu/gpg](https://download.docker.com/linux/ubuntu/gpg) -o /etc/apt/keyrings/docker.asc
+sudo chmod a+r /etc/apt/keyrings/docker.asc
+
+echo \
+  "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/docker.asc] [https://download.docker.com/linux/ubuntu](https://download.docker.com/linux/ubuntu) \
+  $(. /etc/os-release && echo "$VERSION_CODENAME") stable" | \
+  sudo tee /etc/apt/sources.list.d/docker.list > /dev/null
+sudo apt-get update
+```
+
+### Step 2: Install Docker Engine & Compose
+Install the latest official packages:
+
+```bash
+sudo apt-get install docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin
+```
+
+### Step 3: The Linux "Sudo" Fix
+By default, Docker requires you to type `sudo` before every command. This will mess up our file permissions when compiling ROS 2. Run this to give your user account native Docker permissions:
+- do this in the repo terminal after you clone the repo
+
+```bash
+cd docker
+sudo usermod -aG docker $USER
+```
+
+**To apply this fix immediately, run:**
+```bash
+newgrp docker
+```
+*(Note: You may need to completely log out of your computer and log back in, or restart your laptop, for this permission change to become permanent across all terminal windows and VS Code).*
+
+### Step 4: Verify Installation
+Test that Docker and Compose v2 are installed correctly without using `sudo`:
+
+```bash
+docker compose version
+```
+*(You should see an output like `Docker Compose version v2.24.x`)*
+
+
 
 - Docker Engine 20.10+ and Docker Compose v2
 - `git`
@@ -156,7 +210,8 @@ ros2 bag play bags/hallway_walk_01 --clock
 ### Step 1: Clone the Repository
 
 ```bash
-git clone <your-repo-url> prima_system
+git clone https://github.com/MohamedHisham20/prima_system
+
 cd prima_system
 ```
 
