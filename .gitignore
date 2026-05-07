@@ -1,1 +1,5 @@
 src/prima_navigation/prima_navigation/__pycache__/*
+docker/docker-compose.override.yml
+build/*
+install/*
+log/*

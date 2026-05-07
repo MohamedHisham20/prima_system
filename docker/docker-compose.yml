@@ -1,51 +1,75 @@
 # =============================================================================
-# PRIMA System – Docker Compose (Development)
+# docker-compose.yml  —  PRIMA System BASE configuration (x86 / laptop safe)
 # =============================================================================
-# Usage:
-#   docker compose build        # Build the image
-#   docker compose up -d        # Start the container
-#   docker compose exec prima bash  # Drop into the ROS 2 shell
+#
+# This file is the base compose file.  It is safe to run on any x86_64
+# laptop — it does NOT contain any NVIDIA runtime or GPU-specific blocks.
+#
+# ── Usage ────────────────────────────────────────────────────────────────────
+#  Build the image    :  docker compose build
+#  Start (background) :  docker compose up -d
+#  Open a shell       :  docker compose exec prima bash
+#  Stop               :  docker compose down
+#
+# ── Jetson override ──────────────────────────────────────────────────────────
+#  On the Jetson, Docker Compose automatically merges docker-compose.yml
+#  with docker-compose.override.yml when both files are present.  You can
+#  also merge them explicitly:
+#    docker compose -f docker-compose.yml -f docker-compose.override.yml up -d
 # =============================================================================
 
 services:
   prima:
     build:
-      context: .
-      dockerfile: Dockerfile
+      context: .                      # Build context is the docker/ directory
+      dockerfile: Dockerfile.laptop   # Overridden to Dockerfile.jetson on Jetson
+
     container_name: prima_ros2
+
+    # Keep stdin open and allocate a pseudo-TTY so `docker compose exec prima bash`
+    # gives a proper interactive shell.
     stdin_open: true
     tty: true
+
+    # ── Privileged mode ───────────────────────────────────────────────────────
+    # Required for:
+    #   • USB device enumeration (OAK-D camera)
+    #   • udev rules inside the container
     privileged: true
 
-    # ── Networking (host mode for ROS 2 DDS discovery) ──────────────────
+    # ── Networking ────────────────────────────────────────────────────────────
+    # host mode is mandatory for ROS 2 DDS multicast discovery.
+    # All ros2 topic / service commands on the host will see the container's nodes.
     network_mode: host
 
-    # ── UNIVERSAL GPU SUPPORT ───────────────────────────────────────────
-    # This block is ignored on laptops without NVIDIA drivers but 
-    # activates the GPU automatically on the Jetson Orin.
-    # runtime: nvidia
-    deploy:
-      resources:
-        reservations:
-          devices:
-            - driver: nvidia
-              count: all
-              capabilities: [gpu, utility, compute, video]
-
-    # ── Mount workspace source + USB + X11 ──────────────────────────────
+    # ── Volume mounts ─────────────────────────────────────────────────────────
     volumes:
+      # ROS 2 workspace source — live edit, no rebuild needed (with --symlink-install)
       - ../src:/ros2_ws/src
+
+      # Build / install / log artefacts persisted on the host for fast rebuilds.
+      # Delete these directories on the host to force a clean rebuild.
+      - ../build:/ros2_ws/build
+      - ../install:/ros2_ws/install
+      - ../log:/ros2_ws/log
+
+      # Full /dev passthrough for the OAK-D USB device and any future sensors
       - /dev:/dev
+
+      # X11 socket — required for RViz2 GUI forwarding to the host display
       - /tmp/.X11-unix:/tmp/.X11-unix:rw
 
-    # ── GUI forwarding (RViz2) ──────────────────────────────────────────
+      # Ultralytics / YOLO model cache — prevents re-downloading weights
+      # on every container start.
+      - ~/.config/Ultralytics:/root/.config/Ultralytics
+
+    # ── Environment variables ─────────────────────────────────────────────────
     environment:
+      # Forward the host DISPLAY for RViz2.  Run `xhost +local:docker` on host first.
       - DISPLAY=${DISPLAY}
+      # Prevent Qt from using shared memory (avoids SHM errors in some setups)
       - QT_X11_NO_MITSHM=1
+      # ROS 2 domain ID — keep at 0 unless multiple robots share the same network
       - ROS_DOMAIN_ID=0
-      - DEPTHAI_WATCHDOG=0
-      # Pass GPU info to the container
-      - NVIDIA_VISIBLE_DEVICES=all
-      - NVIDIA_DRIVER_CAPABILITIES=all
 
     command: bash
