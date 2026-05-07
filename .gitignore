@@ -4,3 +4,4 @@ src/prima_cv/prima_cv/__pycache__/*
 src/prima_perception/prima_perception/__pycache__/*
 src/prima_bringup/prima_bringup/__pycache__/*
 src/prima_interfaces/prima_interfaces/__pycache__/*
+docker/docker-compose.override.yml

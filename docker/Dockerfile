@@ -22,6 +22,11 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     usbutils \
     && rm -rf /var/lib/apt/lists/*
 
+# Install YOLOv8 requirements (Ultra-lightweight flags)
+RUN pip3 install --no-cache-dir "numpy<2.0.0" \
+    --no-binary opencv-python \
+    ultralytics
+
 # ── ROS 2 binary packages ──────────────────────────────────────────────────
 RUN apt-get update && apt-get install -y --no-install-recommends \
     ros-humble-nav2-bringup \
