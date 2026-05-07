@@ -5,14 +5,21 @@ Launch file for YOLO detector node.
 
 from launch import LaunchDescription
 from launch.actions import DeclareLaunchArgument
-from launch.substitutions import LaunchConfiguration
+from launch.substitutions import LaunchConfiguration, PathJoinSubstitution
 from launch_ros.actions import Node
+from launch_ros.substitutions import FindPackageShare
 
 
 def generate_launch_description():
+    # Paths
+    prima_cv_share = FindPackageShare("prima_cv")
+    default_config_path = PathJoinSubstitution(
+        [prima_cv_share, "config", "yolo_config.yaml"]
+    )
+
     # Arguments
     use_sim_time = LaunchConfiguration("use_sim_time", default="false")
-    config_path = LaunchConfiguration("config", default="")
+    config_path = LaunchConfiguration("config", default=default_config_path)
 
     return LaunchDescription(
         [
@@ -23,7 +30,7 @@ def generate_launch_description():
             ),
             DeclareLaunchArgument(
                 "config",
-                default_value="",
+                default_value=default_config_path,
                 description="Path to YAML config file",
             ),
             Node(
@@ -31,21 +38,7 @@ def generate_launch_description():
                 executable="yolo_detector",
                 name="yolo_detector",
                 output="screen",
-                parameters=[
-                    {"use_sim_time": use_sim_time},
-                    config_path,  # If provided, loads from YAML
-                    # Default params (override via YAML):
-                    {
-                        "model_path": "yolov8n.pt",
-                        "confidence_threshold": 0.5,
-                        "publish_markers": True,
-                        "enable_depth": True,
-                    },
-                ],
-                remappings=[
-                    # Remap if your camera publishes different topic names
-                    # ("/oak/rgb/image_raw", "/camera/color/image_raw"),
-                ],
+                parameters=[config_path, {"use_sim_time": use_sim_time}],
             ),
         ]
     )

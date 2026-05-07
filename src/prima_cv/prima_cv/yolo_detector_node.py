@@ -24,7 +24,7 @@ from rclpy.node import Node
 from rclpy.qos import QoSProfile, ReliabilityPolicy, HistoryPolicy
 
 from sensor_msgs.msg import Image, CameraInfo
-from std_msgs.msg import String, Header
+from std_msgs.msg import String, Header, ColorRGBA
 from visualization_msgs.msg import Marker, MarkerArray
 from geometry_msgs.msg import Point, Pose, Quaternion, Vector3
 from cv_bridge import CvBridge
@@ -46,6 +46,8 @@ class YoloDetectorNode(Node):
         self.declare_parameter("nms_iou_threshold", 0.45)
         self.declare_parameter("publish_markers", True)
         self.declare_parameter("marker_lifetime_sec", 0.5)
+        self.declare_parameter("publish_overlay", True)
+        self.declare_parameter("overlay_topic", "/yolo/overlay")
         self.declare_parameter("target_classes", [""])  # empty = all classes
         self.declare_parameter("device", "cuda:0")  # 'cpu', 'cuda:0', '0'
         self.declare_parameter("input_size", 640)
@@ -61,6 +63,8 @@ class YoloDetectorNode(Node):
         self.nms_iou = self.get_parameter("nms_iou_threshold").value
         self.publish_markers = self.get_parameter("publish_markers").value
         self.marker_lifetime = self.get_parameter("marker_lifetime_sec").value
+        self.publish_overlay = self.get_parameter("publish_overlay").value
+        self.overlay_topic = self.get_parameter("overlay_topic").value
         self.target_classes = self.get_parameter("target_classes").value
         self.device = self.get_parameter("device").value
         self.input_size = self.get_parameter("input_size").value
@@ -102,6 +106,12 @@ class YoloDetectorNode(Node):
                 MarkerArray, "/yolo/markers", qos_reliable
             )
             self.get_logger().info("MarkerArray publisher enabled on /yolo/markers")
+
+        if self.publish_overlay:
+            self.overlay_pub = self.create_publisher(
+                Image, self.overlay_topic, qos_reliable
+            )
+            self.get_logger().info(f"Overlay publisher enabled on {self.overlay_topic}")
 
         # ── Subscribers ─────────────────────────────────────────────
         rgb_topic = self.get_parameter("rgb_topic").value
@@ -248,6 +258,13 @@ class YoloDetectorNode(Node):
             markers = self._create_markers(detections, msg.header)
             self.marker_pub.publish(MarkerArray(markers=markers))
 
+        # Publish visual overlay image
+        if self.publish_overlay:
+            overlay_image = self._draw_overlay(cv_image, detections)
+            overlay_msg = self.bridge.cv2_to_imgmsg(overlay_image, encoding="bgr8")
+            overlay_msg.header = msg.header
+            self.overlay_pub.publish(overlay_msg)
+
         # Performance logging
         inference_time = (time.monotonic() - t_start) * 1000
         self.inference_times.append(inference_time)
@@ -311,6 +328,53 @@ class YoloDetectorNode(Node):
     # ═══════════════════════════════════════════════════════════════
     #  VISUALIZATION
     # ═══════════════════════════════════════════════════════════════
+
+    def _draw_overlay(self, image: np.ndarray, detections: List[dict]) -> np.ndarray:
+        """Draw bounding boxes and labels onto the image."""
+        overlay = image.copy()
+        for det in detections:
+            x1, y1, x2, y2 = det["bbox"]
+            label = det["label"]
+            conf = det["confidence"]
+            
+            # Get color for class
+            color_float = self._get_class_color(label)
+            color = (int(color_float[2]*255), int(color_float[1]*255), int(color_float[0]*255)) # BGR for OpenCV
+            
+            # Draw bounding box
+            cv2.rectangle(overlay, (x1, y1), (x2, y2), color, 2)
+            
+            # Build label text
+            text = f"{label} {conf:.2f}"
+            if "depth_m" in det:
+                text += f" {det['depth_m']:.1f}m"
+            
+            # Get text size
+            (text_width, text_height), baseline = cv2.getTextSize(
+                text, cv2.FONT_HERSHEY_SIMPLEX, 0.5, 1
+            )
+            
+            # Draw text background
+            cv2.rectangle(
+                overlay,
+                (x1, y1 - text_height - 5),
+                (x1 + text_width, y1),
+                color,
+                -1,
+            )
+            
+            # Draw text
+            cv2.putText(
+                overlay,
+                text,
+                (x1, y1 - 5),
+                cv2.FONT_HERSHEY_SIMPLEX,
+                0.5,
+                (255, 255, 255),
+                1,
+            )
+            
+        return overlay
 
     def _create_markers(
         self, detections: List[dict], header: Header

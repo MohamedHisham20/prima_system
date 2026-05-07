@@ -13,6 +13,7 @@ setup(
         ("share/" + package_name, ["package.xml"]),
         (os.path.join("share", package_name, "launch"), glob("launch/*.launch.py")),
         (os.path.join("share", package_name, "config"), glob("config/*.yaml")),
+        (os.path.join("share", package_name, "models"), glob("models/*.pt")),
     ],
     install_requires=["setuptools"],
     zip_safe=True,
@@ -22,7 +23,7 @@ setup(
     license="Apache-2.0",
     entry_points={
         "console_scripts": [
-            # "yolo_detector = prima_cv.yolo_detector:main",
+            "yolo_detector = prima_cv.yolo_detector_node:main",
         ],
     },
 )

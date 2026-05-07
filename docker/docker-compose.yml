@@ -23,13 +23,14 @@ services:
     # ── UNIVERSAL GPU SUPPORT ───────────────────────────────────────────
     # This block is ignored on laptops without NVIDIA drivers but 
     # activates the GPU automatically on the Jetson Orin.
+    runtime: nvidia
     deploy:
       resources:
         reservations:
           devices:
             - driver: nvidia
               count: all
-              capabilities: [gpu, utility, compute, video]
+              capabilities: [ gpu, utility, compute, video ]
 
     # ── Mount workspace source + USB + X11 ──────────────────────────────
     volumes:
