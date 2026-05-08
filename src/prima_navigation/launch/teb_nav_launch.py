@@ -1,9 +1,11 @@
 import os
+import launch
 from ament_index_python.packages import get_package_share_directory
 from launch import LaunchDescription
 from launch.actions import IncludeLaunchDescription
 from launch.launch_description_sources import PythonLaunchDescriptionSource
 from launch.substitutions import LaunchConfiguration
+from launch_ros.actions import Node
 
 def generate_launch_description():
     # 1. Define Paths
@@ -14,6 +16,7 @@ def generate_launch_description():
     # 2. Define Launch Configurations FIRST
     use_sim_time_cfg = LaunchConfiguration('use_sim_time', default='true')
     autostart_cfg = LaunchConfiguration('autostart', default='true')
+    enable_bionic_cfg = LaunchConfiguration('enable_bionic', default='false')
 
     # 3. Include the Nav2 Bringup launch using those variables
     nav2_bringup_launch = IncludeLaunchDescription(
@@ -25,7 +28,33 @@ def generate_launch_description():
             'autostart': autostart_cfg
         }.items()
     )
+    
+    odom_node = Node(
+        package='afterdawn_nav',
+        executable='odom_integrator',
+        name='odom_integrator',
+        output='screen'
+    )
+
+    map_to_odom_node = Node(
+        package='tf2_ros',
+        executable='static_transform_publisher',
+        name='map_to_odom',
+        arguments=['0', '0', '0', '0', '0', '0', 'map', 'odom'],
+        output='screen'
+    )
+
+    bionic_path_logger_node = Node(
+        package='afterdawn_nav',
+        executable='bionic_path_logger',
+        name='bionic_path_logger',
+        output='screen',
+        condition=launch.conditions.IfCondition(enable_bionic_cfg)
+    )
 
     return LaunchDescription([
-        nav2_bringup_launch
+        nav2_bringup_launch, 
+        odom_node, 
+        map_to_odom_node,
+        bionic_path_logger_node
     ])
