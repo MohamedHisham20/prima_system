@@ -64,13 +64,19 @@ RUN mkdir -p /etc/udev/rules.d/ && \
     > /etc/udev/rules.d/80-movidius.rules
 
 # ── 5. Python packages — YOLO + NumPy ────────────────────────────────────────
-#    On Jetson, CUDA-enabled torch is pre-installed by Isaac ROS.
-#    ultralytics will pick it up automatically for GPU inference.
+#    On Jetson, we must use the NVIDIA-optimized PyTorch and build torchvision from source.
+RUN pip3 install --no-cache-dir "numpy<2.0.0" --no-binary opencv-python
 
-# RUN pip3 install --no-cache-dir \
-#     "numpy<2.0.0" \
-#     --no-binary opencv-python \
-#     ultralytics
+# Build torchvision from source (required for CUDA support on JetPack 6)
+# This takes ~10-15 minutes but ensures 'torchvision::nms' works on GPU.
+RUN apt-get update && apt-get install -y libjpeg-dev libpng-dev && \
+    git clone --branch v0.20.0 https://github.com/pytorch/vision torchvision && \
+    cd torchvision && \
+    export BUILD_VERSION=0.20.0 && \
+    python3 setup.py install && \
+    cd .. && rm -rf torchvision
+
+RUN pip3 install --no-cache-dir --no-deps ultralytics
 
 # =============================================================================
 # ── Isaac ROS Specific Setup ─────────────────────────────────────────────────
