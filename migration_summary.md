@@ -134,7 +134,7 @@ xhost +local:docker
 cd <path_to_prima_system>/docker
 docker compose exec prima bash
 source install/setup.bash
-rviz2 -d <path_to_prima_system>/src/prima_bringup/rviz/prima.rviz
+rviz2 -d /ros2_ws/src/prima_bringup/rviz/prima.rviz
 ```
 
 ---
