@@ -2,7 +2,7 @@
 yolo_detector:
   ros__parameters:
     # Model settings
-    model_path: "/ros2_ws/src/prima_cv/models/yolov6n.pt"          # yolov8n.pt, yolov6n.pt, etc.
+    model_path: "/ros2_ws/src/prima_cv/models/yolov8n.pt"          # yolov8n.pt, yolov6n.pt, etc.
     confidence_threshold: 0.5
     nms_iou_threshold: 0.45
     input_size: 640
@@ -10,7 +10,7 @@ yolo_detector:
 
     # TensorRT optimization (Jetson Orin Nano)
     use_tensorrt: true
-    tensorrt_engine_path: "/ros2_ws/src/prima_cv/models/yolov6n.engine"
+    tensorrt_engine_path: "/ros2_ws/src/prima_cv/models/yolov8n.engine"
 
     # Topics
     rgb_topic: "/oak/rgb/image_raw"
