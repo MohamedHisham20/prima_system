@@ -5,7 +5,6 @@ install/*
 log/*
 .env
 .venv
-
 src/prima_bringup/prima_bringup/__pycache__/*
 src/prima_cv/prima_cv/__pycache__/*
 src/prima_interfaces/prima_interfaces/__pycache__/*
