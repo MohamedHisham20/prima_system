@@ -2,7 +2,7 @@
 # prima_perception/config/oak_params.yaml
 # OAK-D Pro camera parameters for depthai_ros_driver v3
 #
-# Loaded by: camera_slam.launch.py → rgbd_pcl.launch.py → driver.launch.py
+# Loaded by: camera_slam.launch.py -> rgbd_pcl.launch.py -> driver.launch.py
 # Namespace: /oak
 # =============================================================================
 
@@ -37,6 +37,15 @@
       i_lr_check: true
       i_extended_disp: true
       i_depth_preset: DEFAULT
+
+    # ── Left / Right Optical Cameras (REQUIRED FOR ISAAC SLAM) ───────────
+    left:
+      i_publish_topic: true
+      i_fps: 15.0
+
+    right:
+      i_publish_topic: true
+      i_fps: 15.0
 
     # ── IMU ──────────────────────────────────────────────────────────────
     imu:

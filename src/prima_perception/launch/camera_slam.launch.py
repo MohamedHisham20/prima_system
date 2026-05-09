@@ -2,18 +2,16 @@
 camera_slam.launch.py
 ──────────────────────────────────────────────────────────────────────────────
 Package : prima_perception
-Purpose : Launch the OAK-D Pro camera driver (depthai-ros v3), RTAB-Map
-          visual odometry, RTAB-Map SLAM, and depthimage_to_laserscan.
+Purpose : Launch the OAK-D Pro camera driver, Isaac ROS Visual SLAM (cuVSLAM), 
+          and depthimage_to_laserscan.
 
 Produces the TF tree:
-  map → odom → base_link → oak → oak_rgb_camera_optical_frame …
+  map → odom → base_link → oak → ... optical frames
 
 Publishes:
-  /map               (nav_msgs/OccupancyGrid)
   /odom              (nav_msgs/Odometry)
   /scan              (sensor_msgs/LaserScan)
-  /oak/rgb/image_raw (sensor_msgs/Image)
-  /oak/stereo/*      (sensor_msgs/Image, CameraInfo)
+  /oak/stereo/* (sensor_msgs/Image, CameraInfo)
 """
 
 from launch import LaunchDescription
@@ -21,9 +19,9 @@ from launch.actions import DeclareLaunchArgument, IncludeLaunchDescription, Time
 from launch.launch_description_sources import PythonLaunchDescriptionSource
 from launch.substitutions import LaunchConfiguration, PathJoinSubstitution
 
-from launch_ros.actions import Node
+from launch_ros.actions import Node, ComposableNodeContainer
+from launch_ros.descriptions import ComposableNode
 from launch_ros.substitutions import FindPackageShare
-
 
 def generate_launch_description() -> LaunchDescription:
 
@@ -42,8 +40,9 @@ def generate_launch_description() -> LaunchDescription:
     )
 
     # =====================================================================
-    #  1. OAK-D Pro Camera (rgbd_pcl pipeline)
+    #  1. OAK-D Pro Camera (rgbd_pcl pipeline + stereo tracking streams)
     # =====================================================================
+    # Note: parent_frame is set to base_link, establishing our robot's core tf
     camera_launch = IncludeLaunchDescription(
         PythonLaunchDescriptionSource(
             PathJoinSubstitution(
@@ -65,82 +64,43 @@ def generate_launch_description() -> LaunchDescription:
     )
 
     # =====================================================================
-    #  2. RTAB-Map Visual Odometry (RGB-D)
+    #  2. NVIDIA Isaac ROS Visual SLAM
     # =====================================================================
-    rtabmap_odom = Node(
-        package="rtabmap_odom",
-        executable="rgbd_odometry",
-        name="rgbd_odometry",
-        output="screen",
-        parameters=[{
-            "frame_id":          "base_link",
-            "odom_frame_id":     "odom",
-            "publish_tf":        True,
-            "wait_for_transform": 0.2,
-            "approx_sync":       True,
-            "subscribe_rgbd":    False,
-
-            # Visual odometry tuning (lightweight for laptop)
-            "Odom/Strategy":      "0",       # Frame-to-Map
-            "Vis/EstimationType": "1",       # PnP
-            "Vis/FeatureType":    "8",       # ORB (fast)
-            "Reg/Force3DoF":      "true",    # 2D navigation constraint
-        }],
+    # Replaces RTAB-Map. Maps the OAK-D left/right streams to cuVSLAM.
+    visual_slam_node = ComposableNode(
+        name='visual_slam_node',
+        package='isaac_ros_visual_slam',
+        plugin='nvidia::isaac_ros::visual_slam::VisualSlamNode',
         remappings=[
-            ("rgb/image",       "/oak/rgb/image_raw"),
-            ("rgb/camera_info", "/oak/rgb/camera_info"),
-            ("depth/image",     "/oak/stereo/image_raw"),
+            ('visual_slam/image_0', '/oak/left/image_raw'),
+            ('visual_slam/camera_info_0', '/oak/left/camera_info'),
+            ('visual_slam/image_1', '/oak/right/image_raw'),
+            ('visual_slam/camera_info_1', '/oak/right/camera_info')
         ],
+        parameters=[{
+            'enable_imu_fusion': False,      # Set to True later when IMU is synced
+            'base_frame': 'base_link',       # Match the parent_frame of the camera
+            'odom_frame': 'odom',
+            'map_frame': 'map',
+            'enable_slam': True,             # Enables loop closure and map->odom TF
+            'publish_odom_to_base_tf': True,
+            'publish_map_to_odom_tf': True,
+        }]
+    )
+
+    visual_slam_container = ComposableNodeContainer(
+        name='visual_slam_container',
+        namespace='',
+        package='rclcpp_components',
+        executable='component_container',
+        composable_node_descriptions=[visual_slam_node],
+        output='screen'
     )
 
     # =====================================================================
-    #  3. RTAB-Map SLAM (publishes /map and map → odom TF)
+    #  3. Depth Image → LaserScan Converter
     # =====================================================================
-    rtabmap_slam = Node(
-        package="rtabmap_slam",
-        executable="rtabmap",
-        name="rtabmap",
-        output="screen",
-        parameters=[{
-            "frame_id":            "base_link",
-            "odom_frame_id":       "odom",
-            "map_frame_id":        "map",
-            "publish_tf":          True,
-            "subscribe_depth":     True,
-            "subscribe_rgb":       True,
-            "subscribe_odom_info": False,
-            "approx_sync":         True,
-            "queue_size":          10,
-
-            # Fresh map every session
-            "Rtabmap/DetectionRate":      "1.0",
-            "Mem/NotLinkedNodesKept":     "false",
-
-            # Mapping tuning
-            "RGBD/LinearUpdate":          "0.1",
-            "RGBD/AngularUpdate":         "0.1",
-            "RGBD/OptimizeFromGraphEnd":  "false",
-            "Reg/Force3DoF":              "true",
-
-            # Grid map (2D occupancy for Nav2)
-            "Grid/FromDepth":             "true",
-            "Grid/RangeMax":              "5.0",
-            "Grid/MaxObstacleHeight":     "2.0",
-            "Grid/MinGroundHeight":       "0.0",
-            "Grid/MaxGroundHeight":       "0.05",
-        }],
-        remappings=[
-            ("rgb/image",       "/oak/rgb/image_raw"),
-            ("rgb/camera_info", "/oak/rgb/camera_info"),
-            ("depth/image",     "/oak/stereo/image_raw"),
-            ("odom",            "/odom"),
-        ],
-        arguments=["--delete_db_on_start"],
-    )
-
-    # =====================================================================
-    #  4. Depth Image → LaserScan Converter
-    # =====================================================================
+    # Used for Nav2 local obstacle avoidance
     depth_to_laserscan = Node(
         package="depthimage_to_laserscan",
         executable="depthimage_to_laserscan_node",
@@ -163,15 +123,12 @@ def generate_launch_description() -> LaunchDescription:
     return LaunchDescription([
         arg_camera_name,
 
-        # Camera immediately
+        # 1. Start the camera immediately
         camera_launch,
 
-        # Depth → LaserScan (3 s delay)
+        # 2. Start Laserscan (3s delay to ensure depth stream is up)
         TimerAction(period=3.0, actions=[depth_to_laserscan]),
 
-        # Visual odometry (3 s delay)
-        TimerAction(period=3.0, actions=[rtabmap_odom]),
-
-        # SLAM mapper (5 s delay)
-        TimerAction(period=5.0, actions=[rtabmap_slam]),
+        # 3. Start Isaac SLAM engine (3s delay to ensure tracking streams are up)
+        TimerAction(period=3.0, actions=[visual_slam_container]),
     ])
