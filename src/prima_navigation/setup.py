@@ -14,7 +14,7 @@ setup(
         (os.path.join("share", package_name, "launch"), glob("launch/*.py")),
 
         (os.path.join("share", package_name, "config"), glob("config/*.yaml")),
-        (os.path.join('share', package_name, 'map'), glob('map/*')),
+        # (os.path.join('share', package_name, 'map'), glob('map/*')),
     ],
 
     install_requires=["setuptools"],
