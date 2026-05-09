@@ -21,9 +21,9 @@ yolo_detector:
     enable_depth: true
 
     # Visualization
-    publish_markers: true
+    publish_markers: false
     marker_lifetime_sec: 0.5
-    publish_overlay: true
+    publish_overlay: false
     overlay_topic: "/yolo/overlay"
 
     # Class filtering (empty list = all COCO classes)
