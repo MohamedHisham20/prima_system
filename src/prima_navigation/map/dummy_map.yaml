@@ -1,4 +1,4 @@
-image: /home/nouran/localplanning_ws/maps/dummy_map.pgm
+image: ./dummy_map2.pgm
 mode: trinary
 resolution: 0.05
 origin: [-2.5, -2.5, 0.0]

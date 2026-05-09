@@ -21,8 +21,8 @@
 services:
   prima:
     build:
-      context: .                      # Build context is the docker/ directory
-      dockerfile: Dockerfile.laptop   # Overridden to Dockerfile.jetson on Jetson
+      context: ..                     # Build context is the prima_system repository root
+      dockerfile: docker/Dockerfile.laptop   # Dockerfile path relative to the new context
 
     container_name: prima_ros2
 
@@ -44,7 +44,7 @@ services:
 
     # ── Volume mounts ─────────────────────────────────────────────────────────
     volumes:
-      # ROS 2 workspace source — live edit, no rebuild needed (with --symlink-install)
+      # ROS 2 workspace source — live edit, no rebuild needed (THIS WAS MISSING!)
       - ../src:/ros2_ws/src
 
       # Build / install / log artefacts persisted on the host for fast rebuilds.
@@ -52,6 +52,9 @@ services:
       - ../build:/ros2_ws/build
       - ../install:/ros2_ws/install
       - ../log:/ros2_ws/log
+
+      # Maps for navigation
+      - ../src/prima_navigation/map:/ros2_ws/maps
 
       # Full /dev passthrough for the OAK-D USB device and any future sensors
       - /dev:/dev

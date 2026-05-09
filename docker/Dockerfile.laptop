@@ -63,6 +63,33 @@ RUN mkdir -p /etc/udev/rules.d/ && \
     echo 'SUBSYSTEM=="usb", ATTRS{idVendor}=="03e7", MODE="0666"' \
     > /etc/udev/rules.d/80-movidius.rules
 
+
+# ── 5. Dependency Management ──────────────────────────────────────────────────
+
+# 1. Switch to the workspace directory
+WORKDIR /ros2_ws
+
+# 2. Clone TEB Local Planner and dependencies (ROS 2 Humble compatible)
+RUN mkdir -p /ros2_ws/src && \
+    cd /ros2_ws/src && \
+    git clone --branch humble-devel https://github.com/rst-tu-dortmund/teb_local_planner.git && \
+    git clone --branch humble https://github.com/rst-tu-dortmund/costmap_converter.git
+
+# 3. COPY PRIMA packages from your laptop into the container image
+#    (Make sure you are running 'docker compose build' from the prima_system folder)
+COPY ./src ./src
+
+# 4. Install all dependencies (TEB + PRIMA packages)
+RUN apt-get update && \
+    rosdep update && \
+    rosdep install --from-paths src --ignore-src -y -r && \
+    rm -rf /var/lib/apt/lists/*
+
+# 5. Build the workspace
+RUN cd /ros2_ws && \
+    . /opt/ros/humble/setup.sh && \
+    colcon build --symlink-install
+
 # ── 5. Python packages — YOLO + NumPy (lightweight, no local compilation) ─────
 #    --no-cache-dir    keeps the image smaller
 #    "numpy<2.0.0"     pinned for ultralytics compatibility

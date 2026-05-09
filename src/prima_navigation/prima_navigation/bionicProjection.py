@@ -13,7 +13,7 @@ class AfterDawnVisualizer(Node):
         super().__init__('afterdawn_visualizer')
         
         # 1. Setup paths and parameters
-        self.output_dir = "/home/nouran/localplanning_ws/output_bionic/"
+        self.output_dir = "/ros2_ws/src/prima_navigation/output_bionic/"
         os.makedirs(self.output_dir, exist_ok=True)
         
         # 2. State Variables
