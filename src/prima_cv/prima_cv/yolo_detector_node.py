@@ -189,6 +189,20 @@ class YoloDetectorNode(Node):
         self.model.predict(dummy, verbose=False, device=self.device)
         self.class_names = self.model.names
 
+        try:
+            import torch
+
+            cuda_ok = torch.cuda.is_available()
+            gpu_name = torch.cuda.get_device_name(0) if cuda_ok else "N/A"
+        except Exception as e:
+            cuda_ok = False
+            gpu_name = f"check failed ({e})"
+
+        self.get_logger().info(
+            f"Inference device check: requested={self.device}, "
+            f"torch.cuda.is_available()={cuda_ok}, gpu={gpu_name}"
+        )
+
         self.get_logger().info(
             f"Model loaded. Classes: {len(self.class_names)}. "
             f"Target filter: {self.target_classes if self.target_classes[0] else 'ALL'}"

@@ -24,6 +24,7 @@ setup(
     entry_points={
         "console_scripts": [
             "yolo_detector = prima_cv.yolo_detector_node:main",
+            "oak_yolo_detector = prima_cv.oak_yolo_detector_node:main",
         ],
     },
 )

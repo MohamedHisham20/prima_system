@@ -63,24 +63,17 @@ RUN mkdir -p /etc/udev/rules.d/ && \
     echo 'SUBSYSTEM=="usb", ATTRS{idVendor}=="03e7", MODE="0666"' \
     > /etc/udev/rules.d/80-movidius.rules
 
-# ── 5. Python packages — YOLO + NumPy ────────────────────────────────────────
-# #    On Jetson, we must use the NVIDIA-optimized PyTorch and build torchvision from source.
-# RUN pip3 install --no-cache-dir "numpy<2.0.0" --no-binary opencv-python
-
-# # Build torchvision from source (required for CUDA support on JetPack 6)
-# # This takes ~10-15 minutes but ensures 'torchvision::nms' works on GPU.
-# RUN apt-get update && apt-get install -y libjpeg-dev libpng-dev && \
-#     git clone --branch v0.20.0 https://github.com/pytorch/vision torchvision && \
-#     cd torchvision && \
-#     export BUILD_VERSION=0.20.0 && \
-#     python3 setup.py install && \
-#     cd .. && rm -rf torchvision
-
-# RUN pip3 install --no-cache-dir --no-deps ultralytics
+# ── 5. Python packages — YOLO (Ultralytics) + NVIDIA PyTorch wheels ─────────────
+#    Matching cp310 aarch64 NVIDIA builds from Ultralytics releases; ultralytics via
+#    --no-deps so pip does not replace these torch builds.
 RUN python3 -m pip install --upgrade pip && \
-    python3 -m pip install --no-cache-dir "numpy<2.0.0" --no-binary opencv-python && \
-    python3 -m pip install --no-cache-dir --extra-index-url https://pypi.jetson-ai-lab.dev/jp6/cu126 torch torchvision && \
-    python3 -m pip install --no-cache-dir ultralytics
+    python3 -m pip uninstall -y torch torchvision torchaudio || true && \
+    python3 -m pip install --no-cache-dir "numpy<2.0.0" && \
+    python3 -m pip install --no-cache-dir \
+        "https://github.com/ultralytics/assets/releases/download/v0.0.0/torch-2.5.0a0+872d972e41.nv24.08-cp310-cp310-linux_aarch64.whl" && \
+    python3 -m pip install --no-cache-dir \
+        "https://github.com/ultralytics/assets/releases/download/v0.0.0/torchvision-0.20.0a0+afc54f7-cp310-cp310-linux_aarch64.whl" && \
+    python3 -m pip install --no-cache-dir --no-deps ultralytics
 
 
 # =============================================================================

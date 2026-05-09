@@ -1,0 +1,20 @@
+# On-device YOLO via DepthAI (same pattern as yolo_test.py: Camera + DetectionNetwork).
+# Mutual exclusion: do not run depthai_ros OAK driver on the same USB device at the same time.
+oak_yolo_detector:
+  ros__parameters:
+    # DepthAI Model Zoo / NNModelDescription id (see depthai NNModelDescription docs)
+    nn_model_description: "yolov6-nano"
+
+    confidence_threshold: 0.25
+    frame_id: "oak_rgb_camera_optical_frame"
+
+    publish_overlay: true
+    overlay_topic: "/yolo/overlay"
+
+    publish_markers: false
+    marker_lifetime_sec: 0.5
+
+    poll_timer_period_sec: 0.01
+
+    # Empty list means all classes; else COCO-name filter (matches label map strings)
+    target_classes: []
