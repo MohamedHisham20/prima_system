@@ -10,11 +10,11 @@ from launch_ros.actions import Node
 def generate_launch_description():
     # 1. Define Paths
     nav2_bringup_dir = get_package_share_directory('nav2_bringup')
-    params_file = os.path.expanduser('~/localplanning_ws/config/nav2_params.yaml')
-    map_file = os.path.expanduser('~/localplanning_ws/maps/dummy_map.yaml')
+    params_file = '/ros2_ws/src/prima_navigation/config/nav2_params.yaml'
+    map_file = '/ros2_ws/maps/dummy_map.yaml'
 
     # 2. Define Launch Configurations FIRST
-    use_sim_time_cfg = LaunchConfiguration('use_sim_time', default='true')
+    use_sim_time_cfg = LaunchConfiguration('use_sim_time', default='false')
     autostart_cfg = LaunchConfiguration('autostart', default='true')
     enable_bionic_cfg = LaunchConfiguration('enable_bionic', default='false')
 
@@ -30,7 +30,7 @@ def generate_launch_description():
     )
     
     odom_node = Node(
-        package='afterdawn_nav',
+        package='prima_navigation',
         executable='odom_integrator',
         name='odom_integrator',
         output='screen'
@@ -44,10 +44,10 @@ def generate_launch_description():
         output='screen'
     )
 
-    bionic_path_logger_node = Node(
-        package='afterdawn_nav',
-        executable='bionic_path_logger',
-        name='bionic_path_logger',
+    bionic_projection_node = Node(
+        package='prima_navigation',
+        executable='bionic_projection',
+        name='bionic_projection',
         output='screen',
         condition=launch.conditions.IfCondition(enable_bionic_cfg)
     )
@@ -56,5 +56,5 @@ def generate_launch_description():
         nav2_bringup_launch, 
         odom_node, 
         map_to_odom_node,
-        bionic_path_logger_node
+        bionic_projection_node
     ])
