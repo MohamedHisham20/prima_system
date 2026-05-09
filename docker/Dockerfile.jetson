@@ -75,25 +75,18 @@ RUN mkdir -p /etc/udev/rules.d/ && \
 # =============================================================================
 # ── Isaac ROS Specific Setup ─────────────────────────────────────────────────
 # =============================================================================
-# TODO (Person responsible for Jetson deployment):
-#
-#   1. ROSdep sources for Isaac ROS packages:
-     RUN echo "yaml https://isaac.ros.com/apt/isaac_ros.yaml" \
-         >> /etc/ros/rosdep/sources.list.d/20-default.list && \
-         rosdep update
-#
-#   2. Install Isaac ROS acceleration packages (examples):
-     RUN apt-get install -y \
-         ros-humble-isaac-ros-visual-slam \
-         ros-humble-isaac-ros-nvblox
-#
-#   3. Configure CUDA environment variables:
-     ENV CUDA_HOME=/usr/local/cuda
-     ENV LD_LIBRARY_PATH=${CUDA_HOME}/lib64:${LD_LIBRARY_PATH}
-#
-#   4. If switching from RTAB-Map to Isaac ROS Visual SLAM, update
-#      prima_perception/launch/camera_slam.launch.py accordingly.
-# =============================================================================
+
+#   1. Install Isaac ROS acceleration packages:
+RUN apt-get update && apt-get install -y \
+    ros-humble-isaac-ros-visual-slam \
+    ros-humble-isaac-ros-nvblox \
+    ros-humble-isaac-ros-image-proc \
+    && rm -rf /var/lib/apt/lists/*
+
+#   2. Configure CUDA environment variables:
+ENV CUDA_HOME=/usr/local/cuda
+ENV LD_LIBRARY_PATH=${CUDA_HOME}/lib64:${LD_LIBRARY_PATH}
+
 
 # ── 6. Workspace setup ────────────────────────────────────────────────────────
 WORKDIR /ros2_ws
