@@ -85,6 +85,7 @@ class YoloDetectorNode(Node):
         self.inference_times = []
         self.frame_count = 0
         self.start_time = time.monotonic()
+        self.last_nn_latency = 0.0
 
         # ── QoS ─────────────────────────────────────────────────────
         # Best effort for camera (matches depthai_ros_driver default)
@@ -280,16 +281,24 @@ class YoloDetectorNode(Node):
             self.overlay_pub.publish(overlay_msg)
 
         # Performance logging
-        inference_time = (time.monotonic() - t_start) * 1000
-        self.inference_times.append(inference_time)
+        pipeline_latency = (time.monotonic() - t_start) * 1000
+        self.inference_times.append(pipeline_latency)
         self.frame_count += 1
 
         if self.frame_count % 30 == 0:
+
             elapsed = time.monotonic() - self.start_time
-            fps = self.frame_count / elapsed
-            avg_latency = np.mean(self.inference_times[-30:])
+            pipeline_fps = self.frame_count / elapsed
+            pipeline_latency = np.mean(self.inference_times[-30:])
+
+            nn_latency = self.last_nn_latency
+            nn_fps = 1000.0 / nn_latency if nn_latency > 0 else 0.0
+
             self.get_logger().info(
-                f"FPS: {fps:.1f} | Latency: {avg_latency:.1f}ms | "
+                f"PIPELINE FPS: {pipeline_fps:.1f} | "
+                f"PIPELINE Latency: {pipeline_latency:.1f} ms | "
+                f"YOLO Latency: {nn_latency:.1f} ms | "
+                f"YOLO FPS: {nn_fps:.1f} | "
                 f"Detections: {len(detections)}"
             )
 
@@ -301,6 +310,14 @@ class YoloDetectorNode(Node):
         """
         Run YOLOv8 inference and return standardized detection dicts.
         """
+        import torch
+
+        # --- Measure YOLO inference latency only ---
+        if torch.cuda.is_available():
+            torch.cuda.synchronize()
+
+        t0 = time.monotonic()
+
         results = self.model.predict(
             image,
             conf=self.conf_thresh,
@@ -309,6 +326,11 @@ class YoloDetectorNode(Node):
             verbose=False,
             device=self.device,
         )
+
+        if torch.cuda.is_available():
+            torch.cuda.synchronize()
+
+        self.last_nn_latency = (time.monotonic() - t0) * 1000  # ms
 
         detections = []
         if len(results) == 0 or results[0].boxes is None:
@@ -360,8 +382,13 @@ class YoloDetectorNode(Node):
             
             # Build label text
             text = f"{label} {conf:.2f}"
-            if "depth_m" in det:
-                text += f" {det['depth_m']:.1f}m"
+            # if "depth_m" in det:
+            #     text += f" {det['depth_m']:.1f}m"
+            depth = det.get("depth_m")
+            if depth is not None:
+                text += f" {depth:.1f}m"
+            else:
+                text += " N/A"
             
             # Get text size
             (text_width, text_height), baseline = cv2.getTextSize(

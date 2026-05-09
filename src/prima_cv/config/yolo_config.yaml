@@ -21,10 +21,10 @@ yolo_detector:
     enable_depth: true
 
     # Visualization
-    publish_markers: false
+    publish_markers: true
     marker_lifetime_sec: 0.5
-    publish_overlay: false
+    publish_overlay: true
     overlay_topic: "/yolo/overlay"
 
     # Class filtering (empty list = all COCO classes)
-    target_classes: ["person", "chair", "table", "door", "stairs", "car", "bicycle"]
+    target_classes: ["person", "chair", "table", "door", "stairs", "car", "bicycle", "bottle", "window"]
