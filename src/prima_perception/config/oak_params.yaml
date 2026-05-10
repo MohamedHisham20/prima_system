@@ -18,7 +18,7 @@
     # ── Camera (global / device-level) ────────────────────────────────────
     camera:
       i_sync_threshold: 10
-      i_update_ros_base_time_on_ros_msg: false
+      i_update_ros_base_time_on_ros_msg: true
 
       # IR dot projector for textureless surfaces (walls, floors)
       i_enable_ir: true
@@ -27,13 +27,13 @@
     # ── RGB (colour camera) ──────────────────────────────────────────────
     rgb:
       i_synced: true
-      i_fps: 30.0
+      i_fps: 20.0
 
     # ── Stereo (depth engine) ────────────────────────────────────────────
     stereo:
       i_synced: true
       i_align_depth: true
-      i_fps: 30.0
+      i_fps: 20.0
       i_lr_check: true
       i_extended_disp: false
       i_depth_preset: DEFAULT
@@ -41,11 +41,13 @@
     # ── Left / Right Optical Cameras (REQUIRED FOR ISAAC SLAM) ───────────
     left:
       i_publish_topic: true
-      i_fps: 30.0
+      i_fps: 20.0
+      i_synced: true
 
     right:
       i_publish_topic: true
-      i_fps: 30.0
+      i_fps: 20.0
+      i_synced: true
 
     # ── IMU ──────────────────────────────────────────────────────────────
     imu:
