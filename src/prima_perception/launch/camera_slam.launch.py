@@ -92,7 +92,6 @@ def generate_launch_description() -> LaunchDescription:
             ("depth/image",     "/oak/stereo/image_raw"),
         ],
     )
-
     # =====================================================================
     #  3. RTAB-Map SLAM (publishes /map and map → odom TF)
     # =====================================================================
@@ -109,8 +108,11 @@ def generate_launch_description() -> LaunchDescription:
             "subscribe_depth":     True,
             "subscribe_rgb":       True,
             "subscribe_odom_info": False,
-            "approx_sync":         True,
-            "queue_size":          10,
+            
+            # --- Sync fixes for OAK-D ---
+            "approx_sync":              True,   # Keeps synchronization loose for driver delays
+            "approx_sync_max_interval": 0.10,   # Set to 100ms to tolerate the camera stream gap
+            "sync_queue_size":          30,     # Renamed from queue_size and expanded to 30
 
             # Fresh map every session
             "Rtabmap/DetectionRate":      "1.0",
