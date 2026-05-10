@@ -63,14 +63,15 @@ RUN mkdir -p /etc/udev/rules.d/ && \
     echo 'SUBSYSTEM=="usb", ATTRS{idVendor}=="03e7", MODE="0666"' \
     > /etc/udev/rules.d/80-movidius.rules
 
-# ── 5. Python packages — YOLO + NumPy ────────────────────────────────────────
-#    On Jetson, CUDA-enabled torch is pre-installed by Isaac ROS.
-#    ultralytics will pick it up automatically for GPU inference.
-
-# RUN pip3 install --no-cache-dir \
-#     "numpy<2.0.0" \
-#     --no-binary opencv-python \
-#     ultralytics
+# ── 5. Python packages — YOLO + GPU-accelerated PyTorch ──────────────────────
+RUN python3 -m pip install --upgrade pip && \
+    python3 -m pip uninstall -y torch torchvision torchaudio || true && \
+    python3 -m pip install --no-cache-dir "numpy<2.0.0" && \
+    python3 -m pip install --no-cache-dir \
+    "https://github.com/ultralytics/assets/releases/download/v0.0.0/torch-2.5.0a0+872d972e41.nv24.08-cp310-cp310-linux_aarch64.whl" && \
+    python3 -m pip install --no-cache-dir \
+    "https://github.com/ultralytics/assets/releases/download/v0.0.0/torchvision-0.20.0a0+afc54f7-cp310-cp310-linux_aarch64.whl" && \
+    python3 -m pip install --no-cache-dir --no-deps ultralytics
 
 # =============================================================================
 # ── Isaac ROS Specific Setup ─────────────────────────────────────────────────
