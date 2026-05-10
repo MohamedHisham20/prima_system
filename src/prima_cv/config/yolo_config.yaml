@@ -27,4 +27,4 @@ yolo_detector:
     overlay_topic: "/yolo/overlay"
 
     # Class filtering (empty list = all COCO classes)
-    target_classes: ["person", "chair", "table", "door", "stairs", "car", "bicycle", "bottle", "window"]
+    target_classes: ["person", "chair", "table", "door", "stairs", "car", "bicycle", "bottle", "window", "ceiling-fan"]
