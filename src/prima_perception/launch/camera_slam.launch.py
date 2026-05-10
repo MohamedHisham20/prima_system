@@ -3,7 +3,7 @@ camera_slam.launch.py
 ──────────────────────────────────────────────────────────────────────────────
 Package : prima_perception
 Purpose : Launch the OAK-D Pro camera driver, Isaac ROS Visual SLAM (cuVSLAM), 
-          and depthimage_to_laserscan.
+          and depthimage_to_laserscan with format conversion for color sensors.
 
 Produces the TF tree:
   map → odom → base_link → oak → ... optical frames
@@ -64,17 +64,42 @@ def generate_launch_description() -> LaunchDescription:
     )
 
     # =====================================================================
-    #  2. NVIDIA Isaac ROS Visual SLAM
+    #  2. NVIDIA Isaac ROS Visual SLAM (with Image Format Converters)
     # =====================================================================
-    # Replaces RTAB-Map. Maps the OAK-D left/right streams to cuVSLAM.
+    
+    # Left Camera Converter (bgr8 -> mono8)
+    left_format_converter = ComposableNode(
+        package='isaac_ros_image_proc',
+        plugin='nvidia::isaac_ros::image_proc::ImageFormatConverterNode',
+        name='left_image_format_converter',
+        parameters=[{'encoding_desired': 'mono8'}],
+        remappings=[
+            ('image_raw', '/oak/left/image_raw'),
+            ('image', '/stereo_camera/left/image_mono')
+        ]
+    )
+
+    # Right Camera Converter (bgr8 -> mono8)
+    right_format_converter = ComposableNode(
+        package='isaac_ros_image_proc',
+        plugin='nvidia::isaac_ros::image_proc::ImageFormatConverterNode',
+        name='right_image_format_converter',
+        parameters=[{'encoding_desired': 'mono8'}],
+        remappings=[
+            ('image_raw', '/oak/right/image_raw'),
+            ('image', '/stereo_camera/right/image_mono')
+        ]
+    )
+
+    # Maps the CONVERTED left/right streams to cuVSLAM.
     visual_slam_node = ComposableNode(
         name='visual_slam_node',
         package='isaac_ros_visual_slam',
         plugin='nvidia::isaac_ros::visual_slam::VisualSlamNode',
         remappings=[
-            ('visual_slam/image_0', '/oak/left/image_raw'),
+            ('visual_slam/image_0', '/stereo_camera/left/image_mono'),
             ('visual_slam/camera_info_0', '/oak/left/camera_info'),
-            ('visual_slam/image_1', '/oak/right/image_raw'),
+            ('visual_slam/image_1', '/stereo_camera/right/image_mono'),
             ('visual_slam/camera_info_1', '/oak/right/camera_info')
         ],
         parameters=[{
@@ -88,12 +113,17 @@ def generate_launch_description() -> LaunchDescription:
         }]
     )
 
+    # Group all Isaac ROS nodes into one high-efficiency container
     visual_slam_container = ComposableNodeContainer(
         name='visual_slam_container',
         namespace='',
         package='rclcpp_components',
         executable='component_container',
-        composable_node_descriptions=[visual_slam_node],
+        composable_node_descriptions=[
+            left_format_converter, 
+            right_format_converter, 
+            visual_slam_node
+        ],
         output='screen'
     )
 
