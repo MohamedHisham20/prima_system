@@ -1,7 +1,0 @@
-# .dockerignore
-**/.git
-**/build
-**/install
-**/log
-**/.vscode
-**/*.pyc

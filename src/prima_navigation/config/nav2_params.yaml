@@ -39,11 +39,17 @@ controller_server:
     FollowPath:
       # Integrated TEB Planner from nav2_params.yaml
       plugin: "teb_local_planner::TebLocalPlannerROS"
+      footprint_model:
+        type: "polygon"
+        vertices: "[[0.15, 0.25], [0.15, -0.25], [-0.15, -0.25], [-0.15, 0.25]]" # 0.3m deep, 0.5m wide
       max_vel_x: 1.2 # Increased to human walking speed from nav2_params1
       max_vel_x_backwards: 0.2
+      max_vel_y: 1.0 # Allow sideways movement (holonomic)
       max_vel_theta: 2.0
       acc_lim_x: 2.5
+      acc_lim_y: 2.5 # Sideways acceleration
       acc_lim_theta: 3.2
+      weight_kinematics_nh: 0.0 # Critical for holonomic (omnidirectional) movement
       min_obstacle_dist: 0.25 # Safety buffer for OAK-D depth data
       include_costmap_obstacles: true
       optimization_activate: true

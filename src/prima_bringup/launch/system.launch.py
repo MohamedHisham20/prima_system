@@ -35,11 +35,11 @@ def generate_launch_description() -> LaunchDescription:
 
     # ─── Launch arguments ───────────────────────────────────────────────
     arg_use_rviz = DeclareLaunchArgument(
-        "use_rviz", default_value="true",
+        "use_rviz", default_value="True",
         description="Launch RViz2 with the PRIMA config.",
     )
     arg_use_rosbridge = DeclareLaunchArgument(
-        "use_rosbridge", default_value="false",
+        "use_rosbridge", default_value="False",
         description="Start rosbridge_websocket for the React frontend.",
     )
     arg_camera_name = DeclareLaunchArgument(
@@ -77,7 +77,7 @@ def generate_launch_description() -> LaunchDescription:
             IncludeLaunchDescription(
                 PythonLaunchDescriptionSource(
                     PathJoinSubstitution(
-                        [navigation_share, "launch", "navigation.launch.py"]
+                        [navigation_share, "launch", "navigation_launch.py"]
                     )
                 ),
             ),
@@ -117,7 +117,7 @@ def generate_launch_description() -> LaunchDescription:
             "╠══════════════════════════════════════════════════════════╣\n",
             "║  Camera  : OAK-D Pro (depthai-ros v3)                  ║\n",
             "║  SLAM    : RTAB-Map RGB-D (visual odom + mapping)      ║\n",
-            "║  Nav     : Nav2 (NavFn + DWB)                          ║\n",
+            "║  Nav     : Nav2 (NavFn + TEB Local Planner)            ║\n",
             "║  Bridge  : rosbridge_suite (port 9090)                 ║\n",
             "╚══════════════════════════════════════════════════════════╝\n",
         ]

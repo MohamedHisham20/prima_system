@@ -95,10 +95,32 @@ RUN mkdir -p /etc/udev/rules.d/ && \
 #      prima_perception/launch/camera_slam.launch.py accordingly.
 # =============================================================================
 
-# ── 6. Workspace setup ────────────────────────────────────────────────────────
+# ── 5. Build TEB Local Planner from source (Underlay Workspace) ──────────────
+# We build TEB in an isolated /teb_ws so it doesn't get erased by the 
+# host's /ros2_ws/src volume mount.
+
+RUN mkdir -p /teb_ws/src && \
+    cd /teb_ws/src && \
+    git clone --branch humble-devel https://github.com/rst-tu-dortmund/teb_local_planner.git && \
+    git clone --branch humble https://github.com/rst-tu-dortmund/costmap_converter.git
+
+# Install TEB dependencies using rosdep
+RUN apt-get update && \
+    rosdep update && \
+    rosdep install --from-paths /teb_ws/src --ignore-src -y -r && \
+    rm -rf /var/lib/apt/lists/*
+
+# Build the TEB underlay workspace
+RUN cd /teb_ws && \
+    . /opt/ros/humble/setup.sh && \
+    colcon build --symlink-install
+
+# ── 6. Workspace setup & Sourcing Chain ──────────────────────────────────────
 WORKDIR /ros2_ws
 
+# We must source the environments in a specific order (Chain: ROS -> TEB -> PRIMA)
 RUN echo "source /opt/ros/humble/setup.bash" >> /root/.bashrc && \
+    echo "source /teb_ws/install/setup.bash" >> /root/.bashrc && \
     echo "if [ -f /ros2_ws/install/setup.bash ]; then" >> /root/.bashrc && \
     echo "  source /ros2_ws/install/setup.bash" >> /root/.bashrc && \
     echo "fi" >> /root/.bashrc && \

@@ -10,6 +10,7 @@ Panels:
         - /Global Costmap1
         - /Local Costmap1
         - /Global Path1
+        - /Local Path1
       Splitter Ratio: 0.5
     Tree Height: 700
   - Class: rviz_common/Views
@@ -117,6 +118,27 @@ Visualization Manager:
         X: 0.0
         Y: 0.0
         Z: 0.05
+      Pose Style: None
+      Buffer Length: 1
+      Alpha: 1.0
+
+    # ── Local Path (planned by TEB) ─────────────────────────────────────
+    - Class: rviz_default_plugins/Path
+      Enabled: true
+      Name: Local Path
+      Topic:
+        Value: /local_plan
+        Depth: 5
+        Durability Policy: Volatile
+        History Policy: Keep Last
+        Reliability Policy: Reliable
+      Color: 255; 255; 0
+      Line Style: Lines
+      Line Width: 0.08
+      Offset:
+        X: 0.0
+        Y: 0.0
+        Z: 0.06
       Pose Style: None
       Buffer Length: 1
       Alpha: 1.0

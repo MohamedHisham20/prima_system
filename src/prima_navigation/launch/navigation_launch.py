@@ -12,7 +12,7 @@ def generate_launch_description() -> LaunchDescription:
     nav_share = FindPackageShare("prima_navigation")
     
     # Configuration for your bionic research logic
-    enable_bionic_cfg = LaunchConfiguration('enable_bionic', default='true')
+    enable_bionic_cfg = LaunchConfiguration('enable_bionic', default='True')
 
     # Path to the NEW integrated YAML we discussed
     nav2_params_file = PathJoinSubstitution(
@@ -30,8 +30,9 @@ def generate_launch_description() -> LaunchDescription:
         ),
         launch_arguments={
             "params_file": nav2_params_file,
-            "use_sim_time": "false", # Physical OAK-D hardware
-            "autostart": "true",
+            "use_sim_time": "False", # Physical OAK-D hardware
+            "autostart": "True",
+            "use_composition": "False",
         }.items(),
     )
 
@@ -66,7 +67,7 @@ def generate_launch_description() -> LaunchDescription:
     )
 
     return LaunchDescription([
-        DeclareLaunchArgument('enable_bionic', default='true'),
+        DeclareLaunchArgument('enable_bionic', default_value='True'),
         nav2_launch,
         odom_node,
         bionic_projection_node,
