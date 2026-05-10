@@ -21,8 +21,8 @@
 services:
   prima:
     build:
-      context: .                      # Build context is the docker/ directory
-      dockerfile: Dockerfile.laptop   # Overridden to Dockerfile.jetson on Jetson
+      context: .. # Build context is the docker/ directory
+      dockerfile: docker/Dockerfile.laptop # Overridden to Dockerfile.jetson on Jetson
 
     container_name: prima_ros2
 
