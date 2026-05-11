@@ -22,7 +22,7 @@ services:
   prima:
     build:
       context: ..                     # Build context is the prima_system repository root
-      dockerfile: docker/Dockerfile.laptop   # Dockerfile path relative to the new context
+      dockerfile: docker/Dockerfile.jetson   # Dockerfile path relative to the new context
 
     container_name: prima_ros2
 

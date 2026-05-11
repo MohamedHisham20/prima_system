@@ -14,8 +14,9 @@ class OdomIntegrator(Node):
         self.y = 2.0
         self.th = 0.0
         
-        # Velocity storage
+        # Velocity storage (holonomic: x=forward, y=lateral, th=rotation)
         self.vx = 0.0
+        self.vy = 0.0
         self.vth = 0.0
         
         # Time tracking
@@ -31,7 +32,8 @@ class OdomIntegrator(Node):
         self.get_logger().info("Odometry Integrator Started. Robot is now 'Physical'.")
 
     def cmd_vel_callback(self, msg):
-        self.vx = msg.linear.x
+        self.vx  = msg.linear.x
+        self.vy  = msg.linear.y   # holonomic lateral velocity
         self.vth = msg.angular.z
 
     def update_position(self):
@@ -39,13 +41,16 @@ class OdomIntegrator(Node):
         dt = (current_time - self.last_time).nanoseconds / 1e9
         self.last_time = current_time
 
-        # Integration Math (Euler)
-        delta_x = (self.vx * math.cos(self.th)) * dt
-        delta_y = (self.vx * math.sin(self.th)) * dt
+        # Integration Math (Euler) – holonomic body → world frame
+        # vx is forward (body X), vy is lateral (body Y)
+        # Rotation matrix:  world_x = vx*cos(th) - vy*sin(th)
+        #                   world_y = vx*sin(th) + vy*cos(th)
+        delta_x  = (self.vx * math.cos(self.th) - self.vy * math.sin(self.th)) * dt
+        delta_y  = (self.vx * math.sin(self.th) + self.vy * math.cos(self.th)) * dt
         delta_th = self.vth * dt
 
-        self.x += delta_x
-        self.y += delta_y
+        self.x  += delta_x
+        self.y  += delta_y
         self.th += delta_th
 
         # Create Quaternion from Yaw
@@ -76,7 +81,8 @@ class OdomIntegrator(Node):
         odom.pose.pose.orientation.y = q[1]
         odom.pose.pose.orientation.z = q[2]
         odom.pose.pose.orientation.w = q[3]
-        odom.twist.twist.linear.x = self.vx
+        odom.twist.twist.linear.x  = self.vx
+        odom.twist.twist.linear.y  = self.vy   # holonomic lateral
         odom.twist.twist.angular.z = self.vth
         self.odom_pub.publish(odom)
 
