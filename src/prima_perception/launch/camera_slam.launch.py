@@ -53,6 +53,7 @@ def generate_launch_description() -> LaunchDescription:
             "name":         LaunchConfiguration("camera_name"),
             "params_file":  oak_params_file,
             "parent_frame": "base_link",
+            #we may need to edit later by the physical offset of the OAK-D from the subject's base frame origin
             "cam_pos_x":    "0.0",
             "cam_pos_y":    "0.0",
             "cam_pos_z":    "0.0",
@@ -67,7 +68,7 @@ def generate_launch_description() -> LaunchDescription:
     #  2. NVIDIA Isaac ROS Visual SLAM (with Image Format Converters)
     # =====================================================================
     
-    # Left Camera Converter (bgr8 -> mono8)
+    # Left Camera Converter (camera publishes mono at bgr8 -> cuVSLAM needs mono8)
     left_format_converter = ComposableNode(
         package='isaac_ros_image_proc',
         plugin='nvidia::isaac_ros::image_proc::ImageFormatConverterNode',

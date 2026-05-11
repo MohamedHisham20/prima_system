@@ -9,48 +9,45 @@
 /oak:
   ros__parameters:
 
-    # ── Pipeline ──────────────────────────────────────────────────────────
-    pipeline_gen:
-      i_nn_type: none
-      i_enable_rgbd: true
-      i_pipeline_type: rgbd
+    pipeline_gen: #this tells the camera what processing pipeline to run internally (on its VPU).
+      i_nn_type: none    #don't load any neural network models on the camera's VPU 
+      i_enable_rgbd: true  #Activates the RGBD pipeline, which pairs the RGB color image with the aligned depth map
+      i_pipeline_type: rgbd  #Selects the overall pipeline template. 
+                             #The rgbd type configures the device to produce: color image, stereo depth, and the left/right mono streams simultaneously.
 
-    # ── Camera (global / device-level) ────────────────────────────────────
-    camera:
-      i_sync_threshold: 10
-      i_update_ros_base_time_on_ros_msg: true
+    camera:  #depthai_ros_driver v3 camera parameters, passed through to the driver node
+      i_camera_model: "OAK_D_PRO" 
+      i_sync_threshold: 10  # tolerance window in milliseconds for the driver to consider two frames (e.g. color + depth) to be "the same moment in time" and pairs them
+      i_update_ros_base_time_on_ros_msg: true #make camera timestamps based on the ROS time when the driver node receives the frame, not the camera's internal timestamp.
+                                              #this is crucial for SLAM: all timestamps are in the ROS time domain and always move forward monotonically.
 
-      # IR dot projector for textureless surfaces (walls, floors)
       i_enable_ir: true
-      i_ir_projector_power: 800
+      i_ir_projector_power: 800 #Power level of the IR projector in milliwatts, on a scale of 0–1200mW.
 
-    # ── RGB (colour camera) ──────────────────────────────────────────────
     rgb:
-      i_synced: true
-      i_fps: 20.0
+      i_synced: true #ensure camera sync of rgb with deoth and mono streams, even if it means dropping some frames to maintain sync
+      i_fps:  20.0   
 
-    # ── Stereo (depth engine) ────────────────────────────────────────────
     stereo:
       i_synced: true
-      i_align_depth: true
-      i_fps: 20.0
-      i_lr_check: true
-      i_extended_disp: false
-      i_depth_preset: DEFAULT
+      i_align_depth: true #Reprojects the depth map from the stereo camera's coordinate frame into the RGB camera's coordinate frame.
+      i_fps: 20.0         
+      i_lr_check: true   #Left-Right Consistency Check
+      i_extended_disp: false #doubles the maximum detectable disparity range, allowing detection of very close objects (below the normal minimum range of ~40cm)
+      i_depth_preset: DEFAULT #Selects the stereo matching algorithm preset, which determines the balance of depth quality vs. latency. Options: {DEFAULT, HIGH_DENSITY, HIGH_ACCURACY, LOW_LATENCY, OFF}
 
-    # ── Left / Right Optical Cameras (REQUIRED FOR ISAAC SLAM) ───────────
-    left:
+    #Mono Cameras for SLAM
+    left: 
       i_publish_topic: true
       i_fps: 20.0
-      i_synced: true
+      i_synced: true #Ensures left and right mono frames are hardware-synchronized with each other 
 
     right:
       i_publish_topic: true
       i_fps: 20.0
-      i_synced: true
+      i_synced: true    
 
-    # ── IMU ──────────────────────────────────────────────────────────────
-    imu:
+    imu: #IMU runs at a much higher rate than the cameras (typically 400–500 Hz for gyro, 100 Hz for accel).
       i_enable: true
-      i_sync_method: 'LINEAR_INTERPOLATE_GYRO'
-      i_message_type: 'IMU'
+      i_sync_method: 'LINEAR_INTERPOLATE_GYRO' # controls how IMU samples are synchronized to camera frame timestamps
+      i_message_type: 'IMU' 
