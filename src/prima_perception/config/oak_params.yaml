@@ -1,11 +1,3 @@
-# =============================================================================
-# prima_perception/config/oak_params.yaml
-# OAK-D Pro camera parameters for depthai_ros_driver v3
-#
-# Loaded by: camera_slam.launch.py -> rgbd_pcl.launch.py -> driver.launch.py
-# Namespace: /oak
-# =============================================================================
-
 /oak:
   ros__parameters:
 

@@ -108,10 +108,11 @@ def generate_launch_description() -> LaunchDescription:
             'base_frame': 'base_link',       # Match the parent_frame of the camera
             'odom_frame': 'odom',
             'map_frame': 'map',
-            'image_jitter_threshold_ms': 90.0,
+
             'enable_slam': True,             # Enables loop closure and map->odom TF
             'publish_odom_to_base_tf': True,
             'publish_map_to_odom_tf': True,
+            'image_jitter_threshold_ms': 300.0,
         }]
     )
 
@@ -120,7 +121,7 @@ def generate_launch_description() -> LaunchDescription:
         name='visual_slam_container',
         namespace='',
         package='rclcpp_components',
-        executable='component_container',
+        executable='component_container_mt',
         composable_node_descriptions=[
             left_format_converter, 
             right_format_converter, 
