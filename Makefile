@@ -56,34 +56,38 @@ clean:
 # ── 4. Launchers ─────────────────────────────────────────────────────────────
 
 launch-nav:
-	$(COMPOSE) exec prima bash -c "source install/setup.bash && ros2 launch prima_navigation navigation_launch.py"
+	$(COMPOSE) exec prima bash -c "source /opt/ros/humble/setup.bash && source install/setup.bash && ros2 launch prima_navigation navigation_launch.py"
 
-launch-slam: # Replaces 'slam-launch'
-	$(COMPOSE) exec prima bash -c "source install/setup.bash && ros2 launch prima_perception camera_slam.launch.py"
+launch-slam: 
+	$(COMPOSE) exec prima bash -c "source /opt/ros/humble/setup.bash && source install/setup.bash && ros2 launch prima_perception camera_slam.launch.py"
+
+launch-bringup: 
+	$(COMPOSE) exec prima bash -c "source /opt/ros/humble/setup.bash && source install/setup.bash && ros2 launch prima_bringup system.launch.py"
 
 start-slam: # Replaces 'prima-start' (All-in-one boot, build, and launch)
 	$(MAKE) up
 	$(MAKE) compile-cv
 	$(MAKE) launch-slam
+	
 
 # ── 5. Visualization ─────────────────────────────────────────────────────────
 
 rviz: # Replaces 'slam-rviz'
 	xhost +local:docker
-	$(COMPOSE) exec prima bash -c "source install/setup.bash && rviz2"
+	$(COMPOSE) exec prima bash -c "source /opt/ros/humble/setup.bash && source install/setup.bash && rviz2"
 
 rviz-planner: 
 	xhost +local:docker
-	$(COMPOSE) exec prima bash -c "source install/setup.bash && rviz2 -d /ros2_ws/src/prima_bringup/rviz/prima.rviz"
+	$(COMPOSE) exec prima bash -c "source /opt/ros/humble/setup.bash && source install/setup.bash && rviz2 -d /ros2_ws/src/prima_bringup/rviz/prima.rviz"
 
 
 # ── 6. Diagnostics  ─────────────────────────────────
 
 topics: # Replaces 'ros-topics'
-	$(COMPOSE) exec prima bash -c "source install/setup.bash && ros2 topic list"
+	$(COMPOSE) exec prima bash -c "source /opt/ros/humble/setup.bash && source install/setup.bash && ros2 topic list"
 
 check-slam: # Replaces 'slam-check'
-	$(COMPOSE) exec prima bash -c "source install/setup.bash && ros2 topic hz /visual_slam/tracking/odometry --once"
+	$(COMPOSE) exec prima bash -c "source /opt/ros/humble/setup.bash && source install/setup.bash && ros2 topic hz /visual_slam/tracking/odometry --once"
 
 check-isaac: # Replaces 'isaac-check'
 	$(COMPOSE) exec prima bash -c "source /opt/ros/humble/setup.bash && ros2 pkg list | grep isaac"
@@ -96,8 +100,7 @@ dev: build up compile
 
 # This runs: docker build -> docker up -> colcon build -> system.launch.py
 bringup: build up compile
-	$(COMPOSE) exec prima bash -c "source install/setup.bash && ros2 launch prima_bringup system.launch.py"
+	$(COMPOSE) exec prima bash -c "source /opt/ros/humble/setup.bash && source install/setup.bash && ros2 launch prima_bringup system.launch.py"
 
-# The "Fast" Bringup (Skips Docker rebuild, only compiles ROS 2 code)
 bringup-fast: up compile
-	$(COMPOSE) exec prima bash -c "source install/setup.bash && ros2 launch prima_bringup system.launch.py"
+	$(COMPOSE) exec prima bash -c "source /opt/ros/humble/setup.bash && source install/setup.bash && ros2 launch prima_bringup system.launch.py"
