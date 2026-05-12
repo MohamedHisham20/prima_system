@@ -101,18 +101,21 @@ def generate_launch_description() -> LaunchDescription:
             ('visual_slam/image_0', '/stereo_camera/left/image_mono'),
             ('visual_slam/camera_info_0', '/oak/left/camera_info'),
             ('visual_slam/image_1', '/stereo_camera/right/image_mono'),
-            ('visual_slam/camera_info_1', '/oak/right/camera_info')
+            ('visual_slam/camera_info_1', '/oak/right/camera_info'),
+            ('visual_slam/imu', '/oak/imu/data'),
         ],
         parameters=[{
-            'enable_imu_fusion': False,      # Set to True later when IMU is synced
+            'enable_imu_fusion': True,      # Set to True later when IMU is synced
+            'imu_frame': 'oak_imu_frame',
             'base_frame': 'base_link',       # Match the parent_frame of the camera
             'odom_frame': 'odom',
             'map_frame': 'map',
-
             'enable_slam': True,             # Enables loop closure and map->odom TF
             'publish_odom_to_base_tf': True,
             'publish_map_to_odom_tf': True,
-            'image_jitter_threshold_ms': 300.0,
+            'enable_landmarks_view': True,
+            'enable_observations_view': True,
+            'image_jitter_threshold_ms': 90.0,
         }]
     )
 

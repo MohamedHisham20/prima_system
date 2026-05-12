@@ -18,12 +18,12 @@
 
     rgb:
       i_synced: true #ensure camera sync of rgb with deoth and mono streams, even if it means dropping some frames to maintain sync
-      i_fps:  20.0   
+      i_fps:  30.0   
 
     stereo:
       i_synced: true
       i_align_depth: true #Reprojects the depth map from the stereo camera's coordinate frame into the RGB camera's coordinate frame.
-      i_fps: 20.0         
+      i_fps: 30.0         
       i_lr_check: true   #Left-Right Consistency Check
       i_extended_disp: false #doubles the maximum detectable disparity range, allowing detection of very close objects (below the normal minimum range of ~40cm)
       i_depth_preset: DEFAULT #Selects the stereo matching algorithm preset, which determines the balance of depth quality vs. latency. Options: {DEFAULT, HIGH_DENSITY, HIGH_ACCURACY, LOW_LATENCY, OFF}
@@ -31,12 +31,12 @@
     #Mono Cameras for SLAM
     left: 
       i_publish_topic: true
-      i_fps: 20.0
+      i_fps: 30.0
       i_synced: true #Ensures left and right mono frames are hardware-synchronized with each other 
 
     right:
       i_publish_topic: true
-      i_fps: 20.0
+      i_fps: 30.0
       i_synced: true    
 
     imu: #IMU runs at a much higher rate than the cameras (typically 400–500 Hz for gyro, 100 Hz for accel).
