@@ -72,6 +72,11 @@ rviz: # Replaces 'slam-rviz'
 	xhost +local:docker
 	$(COMPOSE) exec prima bash -c "source install/setup.bash && rviz2"
 
+rviz-planner: 
+	xhost +local:docker
+	$(COMPOSE) exec prima bash -c "source install/setup.bash && rviz2 -d /ros2_ws/src/prima_bringup/rviz/prima.rviz"
+
+
 # ── 6. Diagnostics  ─────────────────────────────────
 
 topics: # Replaces 'ros-topics'
