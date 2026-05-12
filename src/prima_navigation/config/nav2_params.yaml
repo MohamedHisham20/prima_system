@@ -85,7 +85,7 @@ controller_server:
     use_sim_time: false
     controller_frequency: 10.0
     min_x_velocity_threshold: 0.001
-    min_y_velocity_threshold: 0.5
+    min_y_velocity_threshold: 0.01 # -> 0.5 was too strict and not smooth
     min_theta_velocity_threshold: 0.001
     failure_tolerance: 0.5
     progress_checker_plugin: "progress_checker"
@@ -209,7 +209,11 @@ local_costmap:
       height: 5
       resolution: 0.05
       robot_radius: 0.15
-      plugins: ["obstacle_layer", "inflation_layer"]
+      plugins: ["static_layer", "obstacle_layer", "inflation_layer"]
+
+      static_layer:
+        plugin: "nav2_costmap_2d::StaticLayer"
+        map_subscribe_transient_local: True
 
       obstacle_layer:
         plugin: "nav2_costmap_2d::ObstacleLayer"
@@ -242,7 +246,7 @@ global_costmap:
     ros__parameters:
       width: 20
       height: 20
-      rolling_window: true
+      rolling_window: false # -> it was true
       update_frequency: 1.0
       publish_frequency: 1.0
       global_frame: map
@@ -294,7 +298,8 @@ behavior_server:
     costmap_topic: local_costmap/costmap_raw
     footprint_topic: local_costmap/published_footprint
     cycle_frequency: 10.0
-    behavior_plugins: ["spin", "backup", "drive_on_heading", "assisted_teleop", "wait"]
+    # behavior_plugins: ["spin", "backup", "drive_on_heading", "assisted_teleop", "wait"]
+    behavior_plugins: ["Spin", "BackUp", "DriveOnHeading", "AssistedTeleop", "Wait"]
     spin:
       plugin: "nav2_behaviors/Spin"
     backup:
