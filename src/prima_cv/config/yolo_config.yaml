@@ -1,0 +1,30 @@
+# YOLO Detector Configuration
+yolo_detector:
+  ros__parameters:
+    # Model settings
+    model_path: "/ros2_ws/src/prima_cv/models/yolov8n.pt"          # yolov8n.pt, yolov6n.pt, etc.
+    confidence_threshold: 0.5
+    nms_iou_threshold: 0.45
+    input_size: 640
+    device: "cuda:0"                   # "cpu", "cuda:0", or "0" for Jetson GPU
+
+    # TensorRT optimization (Jetson Orin Nano)
+    use_tensorrt: true
+    tensorrt_engine_path: "/ros2_ws/src/prima_cv/models/yolov8n.engine"
+
+    # Topics
+    rgb_topic: "/oak/rgb/image_raw"
+    depth_topic: "/oak/stereo/image_raw"
+    camera_info_topic: "/oak/rgb/camera_info"
+
+    # Depth processing
+    enable_depth: true
+
+    # Visualization
+    publish_markers: true
+    marker_lifetime_sec: 0.5
+    publish_overlay: true
+    overlay_topic: "/yolo/overlay"
+
+    # Class filtering (empty list = all COCO classes)
+    target_classes: ["person", "chair", "table", "door", "stairs", "car", "bicycle", "bottle", "window", "ceiling-fan"]

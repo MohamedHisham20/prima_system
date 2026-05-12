@@ -21,8 +21,8 @@
 services:
   prima:
     build:
-      context: ..                     # Build context is the prima_system repository root
-      dockerfile: docker/Dockerfile.jetson   # Dockerfile path relative to the new context
+      context: .. # Build context is the docker/ directory
+      dockerfile: docker/Dockerfile.jetson # Overridden to Dockerfile.jetson on Jetson
 
     container_name: prima_ros2
 
