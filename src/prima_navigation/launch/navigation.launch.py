@@ -32,7 +32,7 @@ def generate_launch_description() -> LaunchDescription:
             "params_file": nav2_params_file,
             "use_sim_time": "False", # Physical OAK-D hardware
             "autostart": "True",
-            "use_composition": "False",
+            "use_composition": "False", ## Important for real-world performance and debugging
         }.items(),
     )
 

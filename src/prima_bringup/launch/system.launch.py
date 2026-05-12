@@ -82,7 +82,7 @@ def generate_launch_description() -> LaunchDescription:
             IncludeLaunchDescription(
                 PythonLaunchDescriptionSource(
                     PathJoinSubstitution(
-                        [navigation_share, "launch", "navigation_launch.py"]
+                        [navigation_share, "launch", "navigation.launch.py"]
                     )
                 ),
             ),
