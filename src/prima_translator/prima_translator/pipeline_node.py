@@ -86,27 +86,43 @@ class PhosphenePipelineNode(Node):
 
         # ── Layer 4 & 5 modules ───────────────────────────────────────────────
         self.translator = SceneTranslator()
-        self.painter    = Painter()                  # canvas_size defaults to (128, 128)
+
+        # ── Painter options (toggleable via ROS 2 parameters) ─────────────────
+        #   padding      – draw black ring around freepath ball (true/false)
+        #   flashing     – make freepath ball flash on/off each cycle (true/false)
+        #   flash_period – frames per full on/off cycle when flashing is on
+        self.declare_parameter("painter.padding",      True)
+        self.declare_parameter("painter.flashing",     False)
+        self.declare_parameter("painter.flash_period", 30)
+
+        self.painter = Painter(
+            padding      = bool(self.get_parameter("painter.padding").value),
+            flashing     = bool(self.get_parameter("painter.flashing").value),
+            flash_period = int(self.get_parameter("painter.flash_period").value),
+        )                    # canvas_size defaults to (128, 128)
         self.bridge     = CvBridge()
 
         # ── pulse2percept setup ───────────────────────────────────────────────
         #   • PRIMA        – 378-electrode sub-retinal photovoltaic array (Palanker 2020).
+        #                    z=300 µm retinal depth (matches fast_api P2PDifferentiableSimulatorScoreboard).
         #   • ScoreboardModel – simplest spatial model: each electrode → Gaussian
         #     blob of radius `rho` µm.  No temporal model → single static frame.
-        #   • rho=315 µm matches the ~70 µm pixel pitch of the PRIMA array.
-        #   • xrange/yrange in degrees of visual angle; xystep controls output resolution.
+        #   • rho=50 µm — same value used in fast_api's TorchScoreboardModel.
+        #   • xrange/yrange=(-3.5, 3.5) degrees — matches fast_api simulator visual field.
+        #   • xystep controls output grid resolution (degrees/pixel).
         self.get_logger().info("🧠 Building pulse2percept ScoreboardModel…")
-        self.implant = PRIMA()
+        self.implant = PRIMA(x=0, y=0, z=300)   # z=300 µm — matches fast_api
         self.model   = ScoreboardModel(
-            rho=315,          # phosphene radius in µm
-            xrange=(-3, 3),   # visual field extent (degrees)
-            yrange=(-3, 3),
-            xystep=0.1,       # output grid resolution (degrees/pixel)
+            rho=50,               # phosphene radius in µm — matches fast_api
+            xrange=(-3.5, 3.5),   # visual field extent (degrees) — matches fast_api
+            yrange=(-3.5, 3.5),   # visual field extent (degrees) — matches fast_api
+            xystep=0.25,          # output grid resolution (degrees/pixel) → ~29×29 output
         )
         self.model.build()
         self.get_logger().info(
             f"✅ ScoreboardModel built  "
-            f"(p2p v{p2p.__version__}, implant: PRIMA 378-electrode)"
+            f"(p2p v{p2p.__version__}, implant: PRIMA 378-electrode, z=300µm, "
+            f"xrange=(-3.5,3.5), yrange=(-3.5,3.5), rho=50µm)"
         )
 
         # ── Asynchronous state caches ─────────────────────────────────────────
