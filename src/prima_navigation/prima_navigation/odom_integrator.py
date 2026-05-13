@@ -10,8 +10,8 @@ class OdomIntegrator(Node):
         super().__init__('odom_integrator')
         
         # Initial State
-        self.x = 2.0
-        self.y = 2.0
+        self.x = 0.0
+        self.y = 0.0
         self.th = 0.0
         
         # Velocity storage (holonomic: x=forward, y=lateral, th=rotation)

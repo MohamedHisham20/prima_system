@@ -12,7 +12,7 @@ def generate_launch_description() -> LaunchDescription:
     nav_share = FindPackageShare("prima_navigation")
     
     # Configuration for your bionic research logic
-    enable_bionic_cfg = LaunchConfiguration('enable_bionic', default='True')
+    enable_bionic_cfg = LaunchConfiguration('enable_bionic')
 
     # Path to the NEW integrated YAML we discussed
     nav2_params_file = PathJoinSubstitution(
@@ -36,7 +36,7 @@ def generate_launch_description() -> LaunchDescription:
         }.items(),
     )
 
-    # 2. Odom Integrator (Crucial for the real-world local planner)
+    # 2. Odom Integrator — DISABLED: rgbd_odometry already broadcasts odom→base_link.
     odom_node = Node(
         package='prima_navigation',
         executable='odom_integrator',
@@ -54,8 +54,9 @@ def generate_launch_description() -> LaunchDescription:
     )
 
     # 4. Startup Goal Setter (Delayed for Nav2 activation)
+    # Nav2 starts at t+4s, needs ~7s to activate → total 11s
     goal_setter = TimerAction(
-        period=7.0,
+        period=11.0,
         actions=[
             Node(
                 package="prima_navigation",
@@ -68,8 +69,9 @@ def generate_launch_description() -> LaunchDescription:
 
     return LaunchDescription([
         DeclareLaunchArgument('enable_bionic', default_value='True'),
+        # odom_node,
         nav2_launch,
-        odom_node,
+        # TimerAction(period=4.0, actions=[nav2_launch]),
         bionic_projection_node,
         goal_setter,
     ])

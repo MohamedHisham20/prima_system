@@ -18,7 +18,7 @@
     # ── Camera (global / device-level) ────────────────────────────────────
     camera:
       i_sync_threshold: 10
-      i_update_ros_base_time_on_ros_msg: false
+      i_update_ros_base_time_on_ros_msg: true
 
       # IR dot projector for textureless surfaces (walls, floors)
       i_enable_ir: true
@@ -36,8 +36,6 @@
       i_fps: 15.0
       i_lr_check: true
       i_extended_disp: true
-      i_subpixel: false          # Force this FALSE to stop scaling disparity over 1024
-      i_output_disparity: false   # Ensures we output Depth maps directly, not raw Disparity
       i_depth_preset: DEFAULT
 
     # ── IMU ──────────────────────────────────────────────────────────────

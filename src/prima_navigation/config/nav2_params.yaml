@@ -78,14 +78,14 @@ bt_navigator_navigate_to_pose_rclcpp_node:
     use_sim_time: false
 
 # ─────────────────────────────────────────────────────────────────────────────
-#  Controller – TEB local planner tuned for human walking speed
+#  Controller – DWB tuned for human walking speed
 # ─────────────────────────────────────────────────────────────────────────────
 controller_server:
   ros__parameters:
     use_sim_time: false
     controller_frequency: 10.0
     min_x_velocity_threshold: 0.001
-    min_y_velocity_threshold: 0.01 # -> 0.5 was too strict and not smooth
+    min_y_velocity_threshold: 0.5
     min_theta_velocity_threshold: 0.001
     failure_tolerance: 0.5
     progress_checker_plugin: "progress_checker"
@@ -106,92 +106,44 @@ controller_server:
       yaw_goal_tolerance: 0.5
 
     FollowPath:
-      plugin: "teb_local_planner::TebLocalPlannerROS"
-
-      # ── Trajectory ────────────────────────────────────────────────────────
-      teb_autosize: true
-      dt_ref: 0.3
-      dt_hysteresis: 0.1
-      max_samples: 500
-      global_plan_overwrite_orientation: true
-      allow_init_with_backwards_motion: false
-      max_global_plan_lookahead_dist: 3.0
-      global_plan_viapoint_sep: -1.0       # disabled – follow path directly
-      global_plan_prune_distance: 1.0
-      exact_arc_length: false
-      feasibility_check_no_poses: 5
-      publish_feedback: false
-
-      # ── Robot kinematics – holonomic (human walking in any direction) ───────
-      max_vel_x: 1.2              # forward walking speed (m/s)
-      max_vel_x_backwards: 0.5   # comfortable backwards walk
-      max_vel_y: 0.8              # lateral / strafing speed (m/s)
+      plugin: "dwb_core::DWBLocalPlanner"
+      debug_trajectory_details: false
+      min_vel_x: 0.0
+      min_vel_y: 0.0
+      max_vel_x: 1.2
+      max_vel_y: 0.0
       max_vel_theta: 2.0
+      min_speed_xy: 0.0
+      max_speed_xy: 1.2
+      min_speed_theta: 0.0
       acc_lim_x: 2.5
-      acc_lim_y: 2.0              # lateral acceleration
+      acc_lim_y: 0.0
       acc_lim_theta: 3.2
-      min_turning_radius: 0.0    # holonomic: can turn without translating
-      wheelbase: 0.0             # not applicable for holonomic robot
-      cmd_angle_instead_rotvel: false
-
-      # ── Goal tolerances (kept consistent with goal_checker above) ─────────
+      decel_lim_x: -2.5
+      decel_lim_y: 0.0
+      decel_lim_theta: -3.2
+      vx_samples: 20
+      vy_samples: 5
+      vtheta_samples: 20
+      sim_time: 1.7
+      linear_granularity: 0.05
+      angular_granularity: 0.025
+      transform_tolerance: 0.5
       xy_goal_tolerance: 0.5
-      yaw_goal_tolerance: 0.5
-      free_goal_vel: false
-
-      # ── Obstacles ─────────────────────────────────────────────────────────
-      min_obstacle_dist: 0.20               # 0.15 m radius + 0.05 m margin
-      inflation_dist: 0.4                   # matches costmap inflation_radius
-      include_costmap_obstacles: true
-      costmap_obstacles_behind_robot_dist: 1.5
-      obstacle_poses_affected: 30
-      dynamic_obstacle_inflation_dist: 0.4
-      include_dynamic_obstacles: false
-
-      costmap_converter_plugin: ""
-      costmap_converter_spin_thread: true
-      costmap_converter_rate: 5.0
-
-      # ── Optimisation weights ──────────────────────────────────────────────
-      no_inner_iterations: 5
-      no_outer_iterations: 4
-      optimization_activate: true
-      optimization_verbose: false
-      penalty_epsilon: 0.1
-      obstacle_cost_exponent: 4.0
-      weight_max_vel_x: 2.0
-      weight_max_vel_theta: 1.0
-      weight_acc_lim_x: 1.0
-      weight_acc_lim_theta: 1.0
-      weight_kinematics_nh: 0.0             # 0 = holonomic (no NH constraint)
-      weight_kinematics_forward_drive: 1.0
-      weight_kinematics_turning_radius: 1.0
-      weight_optimaltime: 1.0               # shortest-time preference
-      weight_shortest_path: 0.0
-      weight_obstacle: 50.0
-      weight_inflation: 0.1
-      weight_dynamic_obstacle: 10.0
-      weight_dynamic_obstacle_inflation: 0.2
-      weight_viapoint: 1.0
-      weight_adapt_factor: 2.0
-
-      # ── Homotopy / parallel planning ──────────────────────────────────────
-      enable_homotopy_class_planning: true
-      enable_multithreading: true
-      max_number_classes: 4
-      selection_cost_hysteresis: 1.0
-      selection_prefer_initial_plan: 0.95
-      selection_obst_cost_scale: 1.0
-      selection_alternative_time_cost: false
-
-      # ── Recovery ──────────────────────────────────────────────────────────
-      shrink_horizon_backup: true
-      shrink_horizon_min_duration: 10.0
-      oscillation_recovery: true
-      oscillation_v_eps: 0.1
-      oscillation_omega_eps: 0.1
-      oscillation_recovery_min_duration: 10.0
-      oscillation_filter_duration: 10.0
+      trans_stopped_velocity: 0.25
+      short_circuit_trajectory_evaluation: true
+      stateful: true
+      critics: ["RotateToGoal", "Oscillation", "BaseObstacle", "GoalAlign", "PathAlign", "PathDist", "GoalDist"]
+      BaseObstacle.scale: 0.02
+      PathAlign.scale: 32.0
+      PathAlign.forward_point_distance: 0.1
+      GoalAlign.scale: 24.0
+      GoalAlign.forward_point_distance: 0.1
+      PathDist.scale: 32.0
+      GoalDist.scale: 24.0
+      RotateToGoal.scale: 32.0
+      RotateToGoal.slowing_factor: 5.0
+      RotateToGoal.lookahead_time: -1.0
 
 # ─────────────────────────────────────────────────────────────────────────────
 #  Local Costmap – fed from /scan (depthimage_to_laserscan output)
@@ -209,11 +161,7 @@ local_costmap:
       height: 5
       resolution: 0.05
       robot_radius: 0.15
-      plugins: ["static_layer", "obstacle_layer", "inflation_layer"]
-
-      static_layer:
-        plugin: "nav2_costmap_2d::StaticLayer"
-        map_subscribe_transient_local: True
+      plugins: ["obstacle_layer", "inflation_layer"]
 
       obstacle_layer:
         plugin: "nav2_costmap_2d::ObstacleLayer"
@@ -246,7 +194,7 @@ global_costmap:
     ros__parameters:
       width: 20
       height: 20
-      rolling_window: false # -> it was true
+      rolling_window: true
       update_frequency: 1.0
       publish_frequency: 1.0
       global_frame: map
@@ -298,8 +246,7 @@ behavior_server:
     costmap_topic: local_costmap/costmap_raw
     footprint_topic: local_costmap/published_footprint
     cycle_frequency: 10.0
-    # behavior_plugins: ["spin", "backup", "drive_on_heading", "assisted_teleop", "wait"]
-    behavior_plugins: ["Spin", "BackUp", "DriveOnHeading", "AssistedTeleop", "Wait"]
+    behavior_plugins: ["spin", "backup", "drive_on_heading", "assisted_teleop", "wait"]
     spin:
       plugin: "nav2_behaviors/Spin"
     backup:
@@ -336,12 +283,10 @@ velocity_smoother:
     smoothing_frequency: 20.0
     scale_velocities: false
     feedback: "OPEN_LOOP"
-    # Y channel enabled for holonomic / human-walking model.
-    # Values mirror TEB kinematics: max_vel_y=0.8, acc_lim_y=2.0
-    max_velocity:  [ 1.2,  0.8,  2.0]
-    min_velocity:  [-1.2, -0.8, -2.0]
-    max_accel:     [ 2.5,  2.0,  3.2]
-    max_decel:     [-2.5, -2.0, -3.2]
+    max_velocity: [1.2, 0.0, 2.0]
+    min_velocity: [-1.2, 0.0, -2.0]
+    max_accel: [2.5, 0.0, 3.2]
+    max_decel: [-2.5, 0.0, -3.2]
     odom_topic: "odom"
     odom_duration: 0.1
     deadband_velocity: [0.0, 0.0, 0.0]

@@ -26,7 +26,7 @@ setup(
     entry_points={
         "console_scripts": [
             "startup_goal_setter = prima_navigation.startup_goal_setter:main",
-            "odom_integrator = prima_navigation.odom_integrator:main",
+            # "odom_integrator = prima_navigation.odom_integrator:main",
             "bionic_projection = prima_navigation.bionicProjection:main",
         ],
     },
