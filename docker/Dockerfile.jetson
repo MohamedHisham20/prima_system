@@ -51,6 +51,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     ros-humble-tf2-geometry-msgs \
     ros-humble-tf2-tools \
     ros-humble-rviz2 \
+    ros-humble-rqt-image-view \
     && rm -rf /var/lib/apt/lists/*
 
 # ── 3. DepthAI ROS v3 (Luxonis official apt package) ─────────────────────────
