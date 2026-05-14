@@ -235,6 +235,10 @@ class PhosphenePipelineNode(Node):
             )
 
             # 3. Layer 5: Painter → grayscale canvas, shape (128, 128), dtype uint8
+            # Re-read painter params every frame so `ros2 param set` takes effect live.
+            self.painter.flashing     = bool(self.get_parameter('painter.flashing').value)
+            self.painter.flash_period = max(2, int(self.get_parameter('painter.flash_period').value))
+            self.painter.padding      = bool(self.get_parameter('painter.padding').value)
             canvas = self.painter.paint(
                 selected_objects = translation_result['selected_objects'],
                 freepath_ball    = translation_result.get('freepath_ball'),

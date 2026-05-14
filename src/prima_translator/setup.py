@@ -35,6 +35,8 @@ setup(
             "pipeline_node    = prima_translator.pipeline_node:main",
             # Dummy data generator for pipeline testing
             "dummy_pipeline_publisher = prima_translator.dummy_pipeline_publisher:main",
+            # Percept → ROS web stream bridge (mono8 → CompressedImage/jpeg)
+            "percept_streamer_node = prima_translator.percept_streamer_node:main",
         ],
     },
 )
