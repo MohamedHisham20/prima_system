@@ -1,0 +1,67 @@
+nvblox_node:
+  ros__parameters:
+
+    global_frame: map
+    pose_frame: base_link
+    voxel_size: 0.05
+    max_back_projection_distance: 5.0
+
+    # ESDF
+    esdf_2d: true
+    esdf_slice_height: 0.5
+    compute_esdf: true
+    compute_mesh: true
+
+    # Fix encoding — OAK-D publishes mm as 16UC1, nvblox needs meters
+    depth_image_units_conversion_factor: 0.001
+
+    # Fix QoS — match OAK-D BEST_EFFORT publisher
+    depth_qos: sensor_data
+    color_qos: sensor_data
+
+    # Disable unused inputs
+    use_lidar: false
+    use_depth: true
+    use_color: true
+
+    use_tf_for_pose: true # nvblox reads pose from TF tree directly instead of pose topic
+
+
+
+# nvblox_node:
+#   ros__parameters:
+
+#     # ── Core Mapping ──────────────────────────────────────────────────
+#     voxel_size: 0.05                    # 5cm resolution, good for indoor
+#     depth_image_units_conversion_factor: 0.001  # convert mm to meters
+#     max_integration_distance_m: 5.0     # match your OAK-D reliable range
+
+#     # ── Mapping Mode ──────────────────────────────────────────────────
+#     mapping_type: static                # static = no dynamic object removal
+#                                         # dynamic = removes moving objects (expensive)
+
+#     # ── ESDF for Nav2 ─────────────────────────────────────────────────
+#     compute_esdf: true                  # distance field for costmap
+#     esdf_2d: true                       # 2D slice for Nav2 local planner
+#     esdf_slice_height: 0.5             # height of 2D slice in meters
+#                                         # set to your obstacle detection height
+
+#     # ── Mesh for RViz ─────────────────────────────────────────────────
+#     compute_mesh: true                  # 3D mesh visualization
+
+#     # ── Frames ────────────────────────────────────────────────────────
+#     global_frame: map
+#     pose_frame: base_link
+
+#     # ── Performance (Jetson Orin Nano tuning) ─────────────────────────
+#     num_cameras: 1
+#     integrate_depth: true
+#     integrate_color: true
+#     esdf_update_rate_hz: 2.0           # how often ESDF updates (expensive)
+#     mesh_update_rate_hz: 1.0           # how often mesh updates (expensive)
+#     max_back_projection_distance: 5.0
+#     use_lidar: false
+
+#     # QoS fix - match OAK-D driver output
+#     depth_qos: sensor_data          # ← ADD THIS
+#     color_qos: sensor_data          # ← ADD THIS

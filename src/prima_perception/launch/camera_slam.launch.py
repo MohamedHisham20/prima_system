@@ -23,6 +23,9 @@ from launch_ros.actions import Node, ComposableNodeContainer
 from launch_ros.descriptions import ComposableNode
 from launch_ros.substitutions import FindPackageShare
 
+from ament_index_python.packages import get_package_share_directory
+import os
+
 def generate_launch_description() -> LaunchDescription:
 
     # ─── Shares ─────────────────────────────────────────────────────────
@@ -31,6 +34,10 @@ def generate_launch_description() -> LaunchDescription:
 
     oak_params_file = PathJoinSubstitution(
         [perception_share, "config", "oak_params.yaml"]
+    )
+
+    nvblox_params_file = PathJoinSubstitution(
+        [perception_share, "config", "nvblox_params.yaml"]
     )
 
     # ─── Arguments ──────────────────────────────────────────────────────
@@ -105,7 +112,7 @@ def generate_launch_description() -> LaunchDescription:
             ('visual_slam/imu', '/oak/imu/data'),
         ],
         parameters=[{
-            'enable_imu_fusion': True,      # Set to True later when IMU is synced
+            'enable_imu_fusion': False,      # Set to True later when IMU is synced
             'imu_frame': 'oak_imu_frame',
             'base_frame': 'base_link',       # Match the parent_frame of the camera
             'odom_frame': 'odom',
@@ -124,7 +131,7 @@ def generate_launch_description() -> LaunchDescription:
         name='visual_slam_container',
         namespace='',
         package='rclcpp_components',
-        executable='component_container_mt',
+        executable='component_container',
         composable_node_descriptions=[
             left_format_converter, 
             right_format_converter, 
@@ -132,6 +139,27 @@ def generate_launch_description() -> LaunchDescription:
         ],
         output='screen'
     )
+
+    # =====================================================================
+    #  4. nvblox — 3D Mapping and ESDF Generation
+    # =====================================================================
+
+    nvblox_node = Node(
+        package='nvblox_ros',
+        executable='nvblox_node',
+        name='nvblox_node',
+        output='screen',
+        parameters=[nvblox_params_file],
+        remappings=[
+            ('camera_0/depth/image',       '/oak/stereo/image_raw'),
+            ('camera_0/depth/camera_info', '/oak/stereo/camera_info'),
+            ('camera_0/color/image',       '/oak/rgb/image_raw'),
+            ('camera_0/color/camera_info', '/oak/rgb/camera_info'),
+            # Pose from cuVSLAM
+            ('pose', '/visual_slam/tracking/odometry'),
+        ]
+    )
+
 
     # =====================================================================
     #  3. Depth Image → LaserScan Converter
@@ -167,4 +195,7 @@ def generate_launch_description() -> LaunchDescription:
 
         # 3. Start Isaac SLAM engine (3s delay to ensure tracking streams are up)
         TimerAction(period=3.0, actions=[visual_slam_container]),
+
+        #4. Start nvblox (8s delay to ensure SLAM is up)
+        TimerAction(period=8.0, actions=[nvblox_node]), 
     ])
