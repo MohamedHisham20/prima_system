@@ -99,6 +99,18 @@ def generate_launch_description() -> LaunchDescription:
         ]
     )
 
+    # Not essential, but added for color usage with nvblox
+    rgb_format_converter = ComposableNode(
+        package='isaac_ros_image_proc',
+        plugin='nvidia::isaac_ros::image_proc::ImageFormatConverterNode',
+        name='rgb_image_format_converter',
+        parameters=[{'encoding_desired': 'rgb8'}],
+        remappings=[
+            ('image_raw', '/oak/rgb/image_raw'),
+            ('image',     '/oak/rgb/image_rgb8')
+        ]
+    )
+
     # Maps the CONVERTED left/right streams to cuVSLAM.
     visual_slam_node = ComposableNode(
         name='visual_slam_node',
@@ -122,7 +134,7 @@ def generate_launch_description() -> LaunchDescription:
             'publish_map_to_odom_tf': True,
             'enable_landmarks_view': True,
             'enable_observations_view': True,
-            'image_jitter_threshold_ms': 90.0,
+            'image_jitter_threshold_ms': 100.0,
         }]
     )
 
@@ -153,7 +165,7 @@ def generate_launch_description() -> LaunchDescription:
         remappings=[
             ('camera_0/depth/image',       '/oak/stereo/image_raw'),
             ('camera_0/depth/camera_info', '/oak/stereo/camera_info'),
-            ('camera_0/color/image',       '/oak/rgb/image_raw'),
+            ('camera_0/color/image',       '/oak/rgb/image_rgb8'),
             ('camera_0/color/camera_info', '/oak/rgb/camera_info'),
             # Pose from cuVSLAM
             ('pose', '/visual_slam/tracking/odometry'),
@@ -183,6 +195,14 @@ def generate_launch_description() -> LaunchDescription:
         ],
     )
 
+    health_logger = Node(
+        package='prima_perception',
+        executable='system_health_logger',
+        name='system_health_logger',
+        output='screen',
+    )
+
+
     # ─── Assemble (staggered start for stability) ───────────────────────
     return LaunchDescription([
         arg_camera_name,
@@ -198,4 +218,7 @@ def generate_launch_description() -> LaunchDescription:
 
         #4. Start nvblox (8s delay to ensure SLAM is up)
         TimerAction(period=8.0, actions=[nvblox_node]), 
+
+        #5. Start health logger
+        TimerAction(period=10.0, actions=[health_logger]),
     ])
