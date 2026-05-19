@@ -85,6 +85,12 @@ def generate_launch_description() -> LaunchDescription:
             "Vis/EstimationType": "1",       # PnP
             "Vis/FeatureType":    "8",       # ORB (fast)
             "Reg/Force3DoF":      "true",    # 2D navigation constraint
+
+            # Low-texture environment fix: relax inlier requirements
+            # Default Vis/MinInliers=20 was unreachable (scene only gives 3-12 matches)
+            "Vis/MinInliers":     "5",       # was 20 — minimum to accept a keyframe
+            "Vis/MaxFeatures":    "1000",    # extract more candidates to find more matches
+            "OdomF2M/MaxSize":    "2000",    # larger local map for feature-sparse scenes
         }],
         remappings=[
             ("rgb/image",       "/oak/rgb/image_raw"),
