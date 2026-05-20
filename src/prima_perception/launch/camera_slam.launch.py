@@ -172,12 +172,16 @@ def generate_launch_description() -> LaunchDescription:
         # Camera immediately
         camera_launch,
 
-        # Depth → LaserScan (3 s delay)
-        TimerAction(period=3.0, actions=[depth_to_laserscan]),
-
-        # Visual odometry (3 s delay)
+        # Visual odometry (3 s delay — must start before depth_to_laserscan
+        # so that the oak_right_camera_optical_frame TF is in the buffer
+        # before /scan messages are stamped with it)
         TimerAction(period=3.0, actions=[rtabmap_odom]),
 
-        # SLAM mapper (5 s delay)
-        TimerAction(period=5.0, actions=[rtabmap_slam]),
+        # Depth → LaserScan (5 s delay — starts after rtabmap_odom has had
+        # ~2 s to publish the TF chain; prevents "timestamp earlier than
+        # transform cache" drops in the local costmap message filter)
+        TimerAction(period=5.0, actions=[depth_to_laserscan]),
+
+        # SLAM mapper (7 s delay)
+        TimerAction(period=7.0, actions=[rtabmap_slam]),
     ])
