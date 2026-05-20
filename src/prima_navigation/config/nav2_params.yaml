@@ -178,6 +178,8 @@ local_costmap:
           raytrace_min_range: 0.35
           obstacle_max_range: 7.5
           obstacle_min_range: 0.35
+          # Tolerate OAK-D hardware timestamp jitter vs ROS system clock
+          transform_tolerance: 0.7
 
       inflation_layer:
         plugin: "nav2_costmap_2d::InflationLayer"
