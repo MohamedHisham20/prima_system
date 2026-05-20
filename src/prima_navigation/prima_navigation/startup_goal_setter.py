@@ -43,7 +43,7 @@ class StartupGoalSetter(Node):
     """Wait for SLAM, then send a 10 m forward goal exactly once."""
 
     # ── tunables ────────────────────────────────────────────────────────
-    FORWARD_DISTANCE_M = 3.0        # metres ahead in base_link X-axis
+    FORWARD_DISTANCE_M = 1.0        # metres ahead in base_link X-axis
     TF_TIMEOUT_SEC     = 2.0         # per-lookup timeout
     POLL_PERIOD_SEC    = 1.0         # how often we check for the TF
 

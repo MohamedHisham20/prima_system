@@ -46,11 +46,16 @@ def generate_launch_description() -> LaunchDescription:
         "camera_name", default_value="oak",
         description="Namespace for the OAK-D driver topics.",
     )
+    arg_use_yolo = DeclareLaunchArgument(
+    "use_yolo", default_value="true",
+    description="Launch YOLO detector for object detection.",
+)
 
     # ─── Package shares ─────────────────────────────────────────────────
     bringup_share     = FindPackageShare("prima_bringup")
     perception_share  = FindPackageShare("prima_perception")
     navigation_share  = FindPackageShare("prima_navigation")
+    cv_share = FindPackageShare("prima_cv")
 
     rviz_config = PathJoinSubstitution([bringup_share, "rviz", "prima.rviz"])
 
@@ -108,6 +113,21 @@ def generate_launch_description() -> LaunchDescription:
         parameters=[{"port": 9090}],
     )
 
+    # =====================================================================
+    #  5. YOLO Detector (optional)
+    # =====================================================================
+    yolo_launch = IncludeLaunchDescription(
+    PythonLaunchDescriptionSource(
+        PathJoinSubstitution(
+            [cv_share, "launch", "yolo_detector.launch.py"]
+        )
+    ),
+    condition=IfCondition(LaunchConfiguration("use_yolo")),
+    launch_arguments={
+        "camera_name": LaunchConfiguration("camera_name"),
+    }.items(),
+)
+
     # ─── Banner ─────────────────────────────────────────────────────────
     banner = LogInfo(
         msg=[
@@ -128,9 +148,11 @@ def generate_launch_description() -> LaunchDescription:
         arg_use_rviz,
         arg_use_rosbridge,
         arg_camera_name,
+        arg_use_yolo,
         banner,
         perception_launch,
         navigation_launch,
         rviz2_node,
         rosbridge_node,
+        yolo_launch
     ])

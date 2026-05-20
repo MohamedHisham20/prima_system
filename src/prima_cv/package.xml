@@ -15,7 +15,11 @@
   <exec_depend>rclpy</exec_depend>
   <exec_depend>sensor_msgs</exec_depend>
   <exec_depend>std_msgs</exec_depend>
+  <exec_depend>geometry_msgs</exec_depend>
+  <exec_depend>visualization_msgs</exec_depend>
   <exec_depend>cv_bridge</exec_depend>
+  <!-- depthai Python API (also pulled in by depthai_ros_driver_v3 on robots) -->
+  <exec_depend>depthai_ros_driver_v3</exec_depend>
 
   <export>
     <build_type>ament_python</build_type>

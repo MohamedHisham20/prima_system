@@ -12,6 +12,7 @@ Startup sequence:
   2. startup_goal_setter          (delayed 7 s for Nav2 to fully activate)
 """
 
+import launch
 import os
 
 from ament_index_python.packages import get_package_share_directory
@@ -23,6 +24,7 @@ from launch.substitutions import PathJoinSubstitution
 
 from launch_ros.actions import Node
 from launch_ros.substitutions import FindPackageShare
+from launch.substitutions import PathJoinSubstitution, LaunchConfiguration
 
 
 def generate_launch_description() -> LaunchDescription:
@@ -32,6 +34,7 @@ def generate_launch_description() -> LaunchDescription:
     nav2_params_file = PathJoinSubstitution(
         [nav_share, "config", "nav2_params.yaml"]
     )
+    enable_bionic_cfg = LaunchConfiguration('enable_bionic', default='true')
 
     # =====================================================================
     #  1. Nav2 Navigation Stack
@@ -67,7 +70,16 @@ def generate_launch_description() -> LaunchDescription:
         ],
     )
 
+    bionic_projection_node = Node(
+        package='prima_navigation',
+        executable='bionic_projection',
+        name='bionic_projection',
+        output='screen',
+        condition=launch.conditions.IfCondition(enable_bionic_cfg)
+    )
+
     return LaunchDescription([
         nav2_launch,
         goal_setter,
+        bionic_projection_node
     ])
