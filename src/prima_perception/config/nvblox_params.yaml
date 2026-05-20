@@ -22,7 +22,7 @@ nvblox_node:
     # Disable unused inputs
     use_lidar: false
     use_depth: true
-    use_color: true
+    use_color: false
 
     use_tf_for_pose: true # nvblox reads pose from TF tree directly instead of pose topic
 

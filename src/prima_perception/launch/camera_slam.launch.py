@@ -145,8 +145,8 @@ def generate_launch_description() -> LaunchDescription:
         package='rclcpp_components',
         executable='component_container',
         composable_node_descriptions=[
-            left_format_converter, 
-            right_format_converter, 
+            left_format_converter,
+            right_format_converter,
             visual_slam_node
         ],
         output='screen'
