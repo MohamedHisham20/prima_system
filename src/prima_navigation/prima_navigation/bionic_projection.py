@@ -39,13 +39,20 @@ class AfterDawnVisualizer(Node):
         try:
             t = self.tf_buffer.lookup_transform('map', 'base_link', rclpy.time.Time())
             return t.transform
-        except Exception:
+        except Exception as e:
+            self.get_logger().warn(
+                f'TF lookup failed (map->base_link): {e} — frame skipped',
+                throttle_duration_sec=3.0
+            )
             return None
 
     # ------------------------------------------------------------------
     def path_callback(self, msg):
         user_tf = self.get_current_user_pose()
-        if user_tf is None or len(msg.poses) == 0:
+        if user_tf is None:
+            return  # warning already logged in get_current_user_pose
+        if len(msg.poses) == 0:
+            self.get_logger().warn('Empty /local_plan received — skipping frame', throttle_duration_sec=5.0)
             return
 
         # --- Canvas: 128x128 single-channel ---
@@ -61,6 +68,10 @@ class AfterDawnVisualizer(Node):
             1 - 2 * (q.y * q.y + q.z * q.z)
         )
 
+        self.get_logger().debug(
+            f'[step 1] user_pose  map_x={ux:.3f}  map_y={uy:.3f}  yaw={math.degrees(user_yaw):.1f}°'
+        )
+
         def get_relative_coords(wx, wy):
             dx, dy = wx - ux, wy - uy
             rel_x = dx * math.cos(-user_yaw) - dy * math.sin(-user_yaw)
@@ -69,30 +80,56 @@ class AfterDawnVisualizer(Node):
 
         # --- First-Person Perspective Projection ---
         next_pose = msg.poses[0].pose
-        nx, nz = get_relative_coords(next_pose.position.x, next_pose.position.y)
+        wp_x, wp_y = next_pose.position.x, next_pose.position.y
+        nx, nz = get_relative_coords(wp_x, wp_y)
+
+        self.get_logger().debug(
+            f'[step 2] waypoint   map_x={wp_x:.3f}  map_y={wp_y:.3f}'
+        )
+        self.get_logger().debug(
+            f'[step 3] relative   rel_x={nx:.3f}  rel_z={nz:.3f}  '
+            f'dist={math.hypot(nx, nz):.3f}m'
+        )
 
         focal_length = 150
 
         if nz > 0:
-            fu = int(center_u + (nx / (nz + 0.01)) * focal_length)
-            fv = int(center_v + (0.3 / (nz + 0.01)) * focal_length)
-
-            fu = max(1, min(W - 2, fu))
-            fv = max(1, min(H - 2, fv))
-
+            fu_raw = center_u + (nx / (nz + 0.01)) * focal_length
+            fv_raw = center_v + (0.3  / (nz + 0.01)) * focal_length
+            fu = max(1, min(W - 2, int(fu_raw)))
+            fv = max(1, min(H - 2, int(fv_raw)))
             ball_size = max(3, int(8.0 / (nz + 0.1)))
 
+            self.get_logger().debug(
+                f'[step 4] projection fu_raw={fu_raw:.1f}→fu={fu}  '
+                f'fv_raw={fv_raw:.1f}→fv={fv}  ball_r={ball_size}px  '
+                f'direction=FRONT'
+            )
+
             # Filled circle
-            cv2.circle(canvas, (fu, fv), ball_size, 255, -1)
+            # cv2.circle(canvas, (fu, fv), ball_size, 255, -1)
             # Vertical line through circle center (full canvas height)
             cv2.line(canvas, (fu, 0), (fu, H - 1), 180, 1)
 
         else:
-            # Waypoint is behind — show rear indicator
-            fu = center_u + (40 if nx > 0 else -40)
-            fu = max(1, min(W - 2, fu))
-            cv2.circle(canvas, (fu, center_v), 8, 100, 1)
-            cv2.line(canvas, (fu, 0), (fu, H - 1), 100, 1)
+            # Waypoint is behind — publish a blank canvas and stop
+            self.get_logger().debug(
+                f'[step 4] direction=REAR (nz={nz:.3f} ≤ 0) — publishing blank frame'
+            )
+            blank = np.zeros((H, W), dtype=np.uint8)
+            img_msg = Image()
+            img_msg.header = Header()
+            img_msg.header.stamp = self.get_clock().now().to_msg()
+            img_msg.header.frame_id = 'bionic_frame'
+            img_msg.height = H
+            img_msg.width = W
+            img_msg.encoding = 'mono8'
+            img_msg.is_bigendian = False
+            img_msg.step = W
+            img_msg.data = blank.tobytes()
+            self.frame_pub.publish(img_msg)
+            self.frame_count += 1
+            return
 
         # --- Publish as ROS Image message ---
         img_msg = Image()
@@ -110,7 +147,11 @@ class AfterDawnVisualizer(Node):
 
         self.frame_count += 1
         if self.frame_count % 10 == 0:
-            self.get_logger().info(f'Bionic frame #{self.frame_count} published on /bionic_frame')
+            self.get_logger().info(
+                f'[summary] frame=#{self.frame_count}  '
+                f'user=({ux:.2f},{uy:.2f})  yaw={math.degrees(user_yaw):.1f}°  '
+                f'wp_rel=({nx:.2f},{nz:.2f})  pixel=({fu},{fv})'
+            )
 
 
 # ------------------------------------------------------------------

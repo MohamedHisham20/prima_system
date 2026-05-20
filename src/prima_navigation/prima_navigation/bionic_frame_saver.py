@@ -19,7 +19,7 @@ import cv2
 
 
 SAVE_DIR      = '/ros2_ws/src/prima_navigation/bionic_frames'
-INTERVAL_SEC  = 3.0          # save one frame every N seconds
+INTERVAL_SEC  = 0.1          # save one frame every N seconds
 
 
 class BionicFrameSaver(Node):
@@ -37,8 +37,8 @@ class BionicFrameSaver(Node):
 
     def _cb(self, msg: Image):
         now = time.monotonic()
-        if now - self._last_save < INTERVAL_SEC:
-            return                          # skip this frame
+        # if now - self._last_save < INTERVAL_SEC:
+        #     return                          # skip this frame
 
         # Convert ROS Image → numpy array
         img = np.frombuffer(bytes(msg.data), dtype=np.uint8).reshape(
