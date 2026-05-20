@@ -23,6 +23,7 @@ setup(
     entry_points={
         "console_scripts": [
             "startup_goal_setter = prima_navigation.startup_goal_setter:main",
+            "bionic_projection = prima_navigation.bionic_projection:main",
         ],
     },
 )

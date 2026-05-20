@@ -47,6 +47,9 @@ shell-ros: # Replaces 'docker-enter' (Pre-sourced shell)
 compile:
 	$(COMPOSE) exec prima bash -c "colcon build --symlink-install"
 
+compile-source:
+	$(COMPOSE) exec prima bash -c "colcon build --symlink-install && source /opt/ros/humble/setup.bash && source install/setup.bash"
+
 compile-cv: # Replaces 'ros-build' (Fatma's scoped perception build)
 	$(COMPOSE) exec prima bash -c "colcon build --packages-select prima_cv prima_perception --symlink-install"
 
@@ -104,3 +107,7 @@ bringup: build up compile
 
 bringup-fast: up compile
 	$(COMPOSE) exec prima bash -c "source /opt/ros/humble/setup.bash && source install/setup.bash && ros2 launch prima_bringup system.launch.py"
+
+run-bionic-viewer:
+	$(COMPOSE) exec prima bash -c "source /opt/ros/humble/setup.bash && source install/setup.bash && python3 /ros2_ws/src/prima_navigation/prima_navigation/bionic_frame_saver.py"
+
