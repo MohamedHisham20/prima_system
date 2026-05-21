@@ -15,7 +15,6 @@ class AfterDawnVisualizer(Node):
         super().__init__('afterdawn_visualizer')
 
         # State Variables
-        self.goal_pose = None
         self.frame_count = 0
 
         # TF Listener
@@ -27,13 +26,11 @@ class AfterDawnVisualizer(Node):
 
         # Subscribers
         self.create_subscription(Path, '/local_plan', self.path_callback, 10)
-        self.create_subscription(PoseStamped, '/goal_pose', self.goal_callback, 10)
 
         self.get_logger().info('AfterDawn Bionic Projection started — publishing on /bionic_frame')
 
     # ------------------------------------------------------------------
-    def goal_callback(self, msg):
-        self.goal_pose = msg.pose
+
 
     def get_current_user_pose(self):
         try:
