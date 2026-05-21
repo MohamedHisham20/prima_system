@@ -48,6 +48,10 @@ class BionicFrameSaver(Node):
         # Scale up 4× so the 128×128 is easier to see on screen
         display = cv2.resize(img, (512, 512), interpolation=cv2.INTER_NEAREST)
 
+        # Display frame in real-time window
+        cv2.imshow('Bionic Frame Viewer', display)
+        cv2.waitKey(1)  # Update window, destroy old frame automatically
+
         fname = os.path.join(SAVE_DIR, f'bionic_{self._frame_idx:04d}.png')
         cv2.imwrite(fname, display)
 
@@ -64,6 +68,7 @@ def main():
     except KeyboardInterrupt:
         node.get_logger().info('Stopped.')
     finally:
+        cv2.destroyAllWindows()  # Clean up display window
         node.destroy_node()
         rclpy.shutdown()
 
