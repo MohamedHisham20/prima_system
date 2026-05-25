@@ -134,7 +134,7 @@ def generate_launch_description() -> LaunchDescription:
             'publish_map_to_odom_tf': True,
             'enable_landmarks_view': True,
             'enable_observations_view': True,
-            'image_jitter_threshold_ms': 100.0,
+            'image_jitter_threshold_ms': 200.0,
         }]
     )
 
@@ -211,7 +211,7 @@ def generate_launch_description() -> LaunchDescription:
         camera_launch,
 
         # 2. Start Laserscan (3s delay to ensure depth stream is up)
-        TimerAction(period=3.0, actions=[depth_to_laserscan]),
+      #  TimerAction(period=3.0, actions=[depth_to_laserscan]),
 
         # 3. Start Isaac SLAM engine (3s delay to ensure tracking streams are up)
         TimerAction(period=3.0, actions=[visual_slam_container]),
