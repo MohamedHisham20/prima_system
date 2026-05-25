@@ -62,7 +62,7 @@ Visualization Manager:
       Topic:
         Value: /nvblox_node/static_occupancy_grid
         Depth: 5
-        Durability Policy: Transient Local
+        Durability Policy: Volatile
         History Policy: Keep Last
         Reliability Policy: Reliable
       Alpha: 0.7

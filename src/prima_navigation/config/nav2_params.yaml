@@ -222,6 +222,7 @@ global_costmap:
         plugin: "nav2_costmap_2d::StaticLayer"
         map_subscribe_transient_local: true
         topic: /nvblox_node/static_occupancy_grid
+        map_subscribe_transient_local: false
 
       inflation_layer:
         plugin: "nav2_costmap_2d::InflationLayer"
