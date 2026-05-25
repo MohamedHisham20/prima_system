@@ -246,15 +246,13 @@ local_costmap:
       height: 5
       resolution: 0.05
       robot_radius: 0.15
-      plugins: ["nvblox_layer", "inflation_layer"]
+      plugins: ["static_layer", "inflation_layer"]
 
-      nvblox_layer:
-        plugin: "nvblox::nav2::NvbloxCostmapLayer"
-        enabled: true
-        nvblox_map_slice_topic: "/nvblox_node/static_map_slice"
-        convert_to_binary_costmap: false    # keep continuous distance gradient
-        max_obstacle_distance: 2.0          # matches your ESDF max distance
-        inflation_distance: 0.4             # match inflation_layer radius
+      static_layer:
+        plugin: "nav2_costmap_2d::StaticLayer"
+        map_topic: /nvblox_node/static_occupancy_grid
+        map_subscribe_transient_local: false
+        subscribe_to_updates: true
 
       inflation_layer:
         plugin: "nav2_costmap_2d::InflationLayer"
@@ -263,9 +261,6 @@ local_costmap:
 
       always_send_full_costmap: true
 
-# ─────────────────────────────────────────────────────────────────────────────
-#  Global Costmap — fed from nvblox NvbloxCostmapLayer (native plugin)
-# ─────────────────────────────────────────────────────────────────────────────
 global_costmap:
   global_costmap:
     ros__parameters:
@@ -282,13 +277,11 @@ global_costmap:
       track_unknown_space: true
       plugins: ["nvblox_layer", "inflation_layer"]
 
-      nvblox_layer:
-        plugin: "nvblox::nav2::NvbloxCostmapLayer"
-        enabled: true
-        nvblox_map_slice_topic: "/nvblox_node/static_map_slice"
-        convert_to_binary_costmap: false    # smooth gradient for better planning
-        max_obstacle_distance: 2.0
-        inflation_distance: 0.4
+      static_layer:
+        plugin: "nav2_costmap_2d::StaticLayer"
+        map_topic: /nvblox_node/static_occupancy_grid
+        map_subscribe_transient_local: false
+        subscribe_to_updates: true
 
       inflation_layer:
         plugin: "nav2_costmap_2d::InflationLayer"
@@ -296,7 +289,6 @@ global_costmap:
         inflation_radius: 0.4
 
       always_send_full_costmap: true
-
 # ─────────────────────────────────────────────────────────────────────────────
 #  Planner – allow_unknown enables planning through unexplored space
 # ─────────────────────────────────────────────────────────────────────────────

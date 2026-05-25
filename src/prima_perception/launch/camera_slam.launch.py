@@ -134,7 +134,7 @@ def generate_launch_description() -> LaunchDescription:
             'publish_map_to_odom_tf': True,
             'enable_landmarks_view': True,
             'enable_observations_view': True,
-            'image_jitter_threshold_ms': 100.0,
+            'image_jitter_threshold_ms': 200.0,
         }]
     )
 
