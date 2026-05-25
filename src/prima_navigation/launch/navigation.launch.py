@@ -51,7 +51,7 @@ def generate_launch_description() -> LaunchDescription:
             "params_file":     nav2_params_file,
             "use_sim_time":    "false",
             "autostart":       "true",
-            "use_composition":  "False",
+            "use_composition":  "True", #to take advantage of intra-process communication for Nav2 nodes
         }.items(),
     )
 
@@ -77,9 +77,14 @@ def generate_launch_description() -> LaunchDescription:
         output='screen',
         condition=launch.conditions.IfCondition(enable_bionic_cfg)
     )
+    bionic_projection = TimerAction(
+    period=7.0,
+    actions=[bionic_projection_node]
+)
 
     return LaunchDescription([
         nav2_launch,
         goal_setter,
-        bionic_projection_node
+        bionic_projection
+
     ])
