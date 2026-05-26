@@ -32,8 +32,10 @@ setup(
             # Legacy translator node
             "translator_node  = prima_translator.translator_node:main",
             # Full phosphene pipeline (Layer 4 + 5 + pulse2percept)
+            # Subscribes to /yolo/detections (JSON String from prima_cv),
+            # /plan (nav_msgs/Path from Nav2), /oak/stereo/image_raw (depth).
             "pipeline_node    = prima_translator.pipeline_node:main",
-            # Dummy data generator for pipeline testing
+            # Dummy data generator for pipeline testing (no hardware required)
             "dummy_pipeline_publisher = prima_translator.dummy_pipeline_publisher:main",
             # Percept → ROS web stream bridge (mono8 → CompressedImage/jpeg)
             "percept_streamer_node = prima_translator.percept_streamer_node:main",
