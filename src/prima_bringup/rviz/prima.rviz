@@ -83,17 +83,16 @@ Visualization Manager:
       Color Scheme: costmap
       Draw Behind: false
 
-    # ── Nvblox 3D Mesh (Hardware Accelerated Volumetric Map) ────────────
-    - Class: rviz_default_plugins/MarkerArray
-      Enabled: true
+    - Class: nvblox_rviz_plugin/NvbloxMesh
+      Enabled: true 
       Name: Nvblox 3D Mesh
       Topic:
         Value: /nvblox_node/mesh
         Depth: 5
-        Durability Policy: Volatile
-        History Policy: Keep Last
-        Reliability Policy: Reliable
-
+      Durability Policy: Volatile
+      History Policy: Keep Last
+      Reliability Policy: Reliable
+    
     # ── Isaac ROS Visual SLAM Odometry ──────────────────────────────────
     - Class: rviz_default_plugins/Odometry
       Enabled: true
