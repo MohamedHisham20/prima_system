@@ -231,7 +231,14 @@ controller_server:
 #       always_send_full_costmap: true
 
 # ─────────────────────────────────────────────────────────────────────────────
-#  Local Costmap — fed from nvblox NvbloxCostmapLayer (native plugin)
+#  Local Costmap — StaticLayer scrolling over nvblox occupancy grid
+# ─────────────────────────────────────────────────────────────────────────────
+#  NOTE: StaticLayer IS compatible with rolling_window — it trims the static
+#  map to the current window as the robot moves.  ObstacleLayer does NOT
+#  support OccupancyGrid as a data_type (only LaserScan / PointCloud2 / Range),
+#  so we use StaticLayer for both costmaps fed from nvblox.
+#  map_subscribe_transient_local: true prevents blocking if Nav2 starts before
+#  nvblox has published its first message.
 # ─────────────────────────────────────────────────────────────────────────────
 local_costmap:
   local_costmap:
@@ -251,7 +258,7 @@ local_costmap:
       static_layer:
         plugin: "nav2_costmap_2d::StaticLayer"
         map_topic: /nvblox_node/static_occupancy_grid
-        map_subscribe_transient_local: false
+        map_subscribe_transient_local: true
         subscribe_to_updates: true
 
       inflation_layer:
@@ -261,6 +268,9 @@ local_costmap:
 
       always_send_full_costmap: true
 
+# ─────────────────────────────────────────────────────────────────────────────
+#  Global Costmap — static layer from nvblox static_occupancy_grid
+# ─────────────────────────────────────────────────────────────────────────────
 global_costmap:
   global_costmap:
     ros__parameters:
@@ -280,7 +290,7 @@ global_costmap:
       static_layer:
         plugin: "nav2_costmap_2d::StaticLayer"
         map_topic: /nvblox_node/static_occupancy_grid
-        map_subscribe_transient_local: false
+        map_subscribe_transient_local: true
         subscribe_to_updates: true
 
       inflation_layer:
