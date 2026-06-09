@@ -177,23 +177,23 @@ def generate_launch_description() -> LaunchDescription:
     #  3. Depth Image → LaserScan Converter
     # =====================================================================
     # Used for Nav2 local obstacle avoidance
-    # depth_to_laserscan = Node(
-    #     package="depthimage_to_laserscan",
-    #     executable="depthimage_to_laserscan_node",
-    #     name="depthimage_to_laserscan",
-    #     output="screen",
-    #     parameters=[{
-    #         "output_frame": "oak_right_camera_optical_frame",
-    #         "scan_height":  10,
-    #         "range_min":    0.35,
-    #         "range_max":    8.0,
-    #     }],
-    #     remappings=[
-    #         ("depth",             "/oak/stereo/image_raw"),
-    #         ("depth_camera_info", "/oak/stereo/camera_info"),
-    #         ("scan",              "/scan"),
-    #     ],
-    # )
+    depth_to_laserscan = Node(
+        package="depthimage_to_laserscan",
+        executable="depthimage_to_laserscan_node",
+        name="depthimage_to_laserscan",
+        output="screen",
+        parameters=[{
+            "output_frame": "oak_right_camera_optical_frame",
+            "scan_height":  10,
+            "range_min":    0.35,
+            "range_max":    8.0,
+        }],
+        remappings=[
+            ("depth",             "/oak/stereo/image_raw"),
+            ("depth_camera_info", "/oak/stereo/camera_info"),
+            ("scan",              "/scan"),
+        ],
+    )
 
     health_logger = Node(
         package='prima_perception',
@@ -211,7 +211,7 @@ def generate_launch_description() -> LaunchDescription:
         camera_launch,
 
         # # 2. Start Laserscan (3s delay to ensure depth stream is up)
-        # TimerAction(period=3.0, actions=[depth_to_laserscan]),
+        TimerAction(period=3.0, actions=[depth_to_laserscan]),
 
         # 3. Start Isaac SLAM engine (3s delay to ensure tracking streams are up)
         TimerAction(period=3.0, actions=[visual_slam_container]),

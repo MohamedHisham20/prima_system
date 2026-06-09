@@ -17,7 +17,7 @@ bt_navigator:
     global_frame: map
     robot_base_frame: base_link
     odom_topic: /visual_slam/tracking/odometry
-    bt_loop_duration: 10
+    bt_loop_duration: 100
     default_server_timeout: 20
     wait_for_service_timeout: 1000
     plugin_lib_names:
@@ -102,8 +102,8 @@ controller_server:
       stateful: true
       plugin: "nav2_controller::SimpleGoalChecker"
       # 0.5 m tolerance – "close enough" for a walking test
-      xy_goal_tolerance: 0.5
-      yaw_goal_tolerance: 0.5
+      xy_goal_tolerance: 0.25
+      yaw_goal_tolerance: 0.25
 
     FollowPath:
       plugin: "dwb_core::DWBLocalPlanner"
@@ -247,6 +247,7 @@ local_costmap:
       publish_frequency: 2.0
       global_frame: odom
       robot_base_frame: base_link
+      transform_tolerance: 1.0
       use_sim_time: false
       rolling_window: true
       width: 5
@@ -258,7 +259,7 @@ local_costmap:
       static_layer:
         plugin: "nav2_costmap_2d::StaticLayer"
         map_topic: /nvblox_node/static_occupancy_grid
-        map_subscribe_transient_local: true
+        map_subscribe_transient_local: false
         subscribe_to_updates: true
 
       inflation_layer:
@@ -274,13 +275,14 @@ local_costmap:
 global_costmap:
   global_costmap:
     ros__parameters:
-      width: 20
-      height: 20
-      rolling_window: true
+      # width: 20
+      # height: 20
+      rolling_window: false
       update_frequency: 1.0
       publish_frequency: 1.0
       global_frame: map
       robot_base_frame: base_link
+      transform_tolerance: 1.0
       use_sim_time: false
       robot_radius: 0.15
       resolution: 0.05
@@ -289,9 +291,9 @@ global_costmap:
 
       static_layer:
         plugin: "nav2_costmap_2d::StaticLayer"
-        map_topic: /nvblox_node/static_occupancy_grid
-        map_subscribe_transient_local: true
+        map_subscribe_transient_local: false
         subscribe_to_updates: true
+        map_topic: "/nvblox_node/static_occupancy_grid" 
 
       inflation_layer:
         plugin: "nav2_costmap_2d::InflationLayer"

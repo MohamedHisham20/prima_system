@@ -31,8 +31,8 @@ import tf2_ros
 from tf2_ros.buffer import Buffer
 from tf2_ros.transform_listener import TransformListener
 import tf2_geometry_msgs  # registers PoseStamped transform  # noqa: F401
-
 # Messages
+# pyrefly: ignore [missing-import]
 from geometry_msgs.msg import PoseStamped, TransformStamped
 
 # Nav2
@@ -43,11 +43,12 @@ class StartupGoalSetter(Node):
     """Wait for SLAM, then send a 10 m forward goal exactly once."""
 
     # ── tunables ────────────────────────────────────────────────────────
-    FORWARD_DISTANCE_M = 1.0        # metres ahead in base_link X-axis
-    TF_TIMEOUT_SEC     = 2.0         # per-lookup timeout
+    FORWARD_DISTANCE_M = 1.0  # metres ahead in base_link X-axis
+    TF_TIMEOUT_SEC     = 5.0         # per-lookup timeout
     POLL_PERIOD_SEC    = 1.0         # how often we check for the TF
 
     def __init__(self):
+        print("[startup_goal_setter] __init__ ENTRY", flush=True)
         super().__init__("startup_goal_setter")
         self.get_logger().info(
             "═══════════════════════════════════════════════════════════"
@@ -63,8 +64,8 @@ class StartupGoalSetter(Node):
         self._tf_buffer   = Buffer()
         self._tf_listener = TransformListener(self._tf_buffer, self)
 
-        # ── Nav2 commander ──────────────────────────────────────────────
-        self._navigator = BasicNavigator()
+        # ── Nav2 commander (created lazily to avoid __init__ deadlock) ──
+        self._navigator = None
 
         # ── Guard flag ──────────────────────────────────────────────────
         self._goal_sent = False
@@ -107,6 +108,12 @@ class StartupGoalSetter(Node):
         if start_pose is None:
             return  # will retry next tick
 
+        # ── Lazy-init Nav2 commander (must happen AFTER spin starts) ───
+        if self._navigator is None:
+            self.get_logger().info("🔧  Creating BasicNavigator …")
+            self._navigator = BasicNavigator()
+            self.get_logger().info("✅  BasicNavigator ready.")
+
         self.get_logger().info(
             f"📍  Start pose in map frame: "
             f"x={start_pose.pose.position.x:.3f}  "
@@ -124,7 +131,7 @@ class StartupGoalSetter(Node):
             "════════════════════════════════════════════════════════════"
         )
         self.get_logger().info(
-            f"🎯  10 m GOAL pinned to map at: "
+            f"🎯 {self.FORWARD_DISTANCE_M}m GOAL pinned to map at: "
             f"x={goal_map.pose.position.x:.3f}  "
             f"y={goal_map.pose.position.y:.3f}"
         )
