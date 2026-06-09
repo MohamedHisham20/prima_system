@@ -1,0 +1,89 @@
+Panels:
+  - Class: rviz_common/Displays
+    Name: Displays
+  - Class: rviz_common/Views
+    Name: Views
+
+Visualization Manager:
+  Global Options:
+    Fixed Frame: map
+    Frame Rate: 30
+
+  Displays:
+
+    - Class: rviz_default_plugins/TF
+      Name: TF
+      Enabled: true
+      Show Arrows: false
+      Show Axes: true
+      Show Names: true
+      Marker Scale: 0.3
+
+    - Class: rviz_default_plugins/Odometry
+      Name: SLAM Odometry
+      Enabled: true
+      Topic: /visual_slam/tracking/odometry
+      Keep: 200
+      Color:
+        r: 0
+        g: 200
+        b: 0
+
+    - Class: rviz_default_plugins/Image
+      Name: Left Camera
+      Enabled: true
+      Topic: /oak/left/image_raw
+      Max Value: 1.0
+
+    - Class: rviz_default_plugins/Image
+      Name: Depth Image
+      Enabled: true
+      Topic: /oak/stereo/image_raw
+
+    - Class: rviz_default_plugins/LaserScan
+      Name: LaserScan
+      Enabled: true
+      Topic: /scan
+      Size (m): 0.03
+      Color Transformer: FlatColor
+      Color:
+        r: 255
+        g: 0
+        b: 0
+
+    - Class: nvblox_rviz_plugin/NvbloxMesh
+      Name: nvblox Mesh
+      Enabled: true
+      Topic: /nvblox_node/mesh
+
+    - Class: rviz_default_plugins/PointCloud2
+      Name: nvblox ESDF Pointcloud
+      Enabled: true
+      Topic: /nvblox_node/static_esdf_pointcloud
+      Size (m): 0.05
+      Color Transformer: Intensity
+      Channel Name: intensity
+
+    - Class: rviz_default_plugins/Map
+      Name: nvblox Occupancy Grid
+      Enabled: true
+      Topic: /nvblox_node/static_occupancy_grid
+      Alpha: 0.7
+
+    - Class: nvblox_rviz_plugin/NvbloxVoxelBlockLayer
+      Name: TSDF Layer
+      Enabled: false
+      Topic: /nvblox_node/tsdf_layer
+
+Views:
+    Current:
+      Class: rviz_default_plugins/Orbit
+      Distance: 8.0
+      Pitch: 1.2
+      Yaw: 0.0
+      Focal Point:
+        X: 0.0
+        Y: 0.0
+        Z: 0.0
+      Target Frame: <Fixed Frame>    # ← change from base_link to this
+      Near Clip Distance: 0.01

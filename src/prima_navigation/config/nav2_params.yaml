@@ -16,8 +16,8 @@ bt_navigator:
     use_sim_time: false
     global_frame: map
     robot_base_frame: base_link
-    odom_topic: /odom
-    bt_loop_duration: 10
+    odom_topic: /visual_slam/tracking/odometry
+    bt_loop_duration: 100
     default_server_timeout: 20
     wait_for_service_timeout: 1000
     plugin_lib_names:
@@ -102,8 +102,8 @@ controller_server:
       stateful: true
       plugin: "nav2_controller::SimpleGoalChecker"
       # 0.5 m tolerance – "close enough" for a walking test
-      xy_goal_tolerance: 0.5
-      yaw_goal_tolerance: 0.5
+      xy_goal_tolerance: 0.25
+      yaw_goal_tolerance: 0.25
 
     FollowPath:
       plugin: "dwb_core::DWBLocalPlanner"
@@ -145,8 +145,100 @@ controller_server:
       RotateToGoal.slowing_factor: 5.0
       RotateToGoal.lookahead_time: -1.0
 
+# # ─────────────────────────────────────────────────────────────────────────────
+# #  Local Costmap – fed from nvblox 
+# # ─────────────────────────────────────────────────────────────────────────────
+# local_costmap:
+#   local_costmap:
+#     ros__parameters:
+#       update_frequency: 5.0
+#       publish_frequency: 2.0
+#       global_frame: odom
+#       robot_base_frame: base_link
+#       use_sim_time: false
+#       rolling_window: true
+#       width: 5
+#       height: 5
+#       resolution: 0.05
+#       robot_radius: 0.15
+#       plugins: ["obstacle_layer", "inflation_layer"]
+
+#       # obstacle_layer:
+#       #   plugin: "nav2_costmap_2d::ObstacleLayer"
+#       #   enabled: true
+#       #   observation_sources: scan
+#       #   scan:
+#       #     topic: /scan
+#       #     max_obstacle_height: 2.0
+#       #     min_obstacle_height: 0.0
+#       #     clearing: true
+#       #     marking: true
+#       #     data_type: "LaserScan"
+#       #     raytrace_max_range: 8.0
+#       #     raytrace_min_range: 0.35
+#       #     obstacle_max_range: 7.5
+#       #     obstacle_min_range: 0.35
+#       #     # Tolerate OAK-D hardware timestamp jitter vs ROS system clock
+#       #     transform_tolerance: 0.7
+
+#       obstacle_layer:
+#         plugin: "nav2_costmap_2d::ObstacleLayer"
+#         enabled: true
+#         observation_sources: nvblox_slice
+#         nvblox_slice:
+#           topic: /nvblox_node/static_map_slice 
+#           data_type: "OccupancyGrid"          
+#           clearing: true
+#           marking: true
+#           transform_tolerance: 0.7
+
+#       inflation_layer:
+#         plugin: "nav2_costmap_2d::InflationLayer"
+#         cost_scaling_factor: 3.0
+#         inflation_radius: 0.4
+
+#       always_send_full_costmap: true
+
+# # ─────────────────────────────────────────────────────────────────────────────
+# #  Global Costmap – static layer from RTAB-Map + obstacle layer
+# # ─────────────────────────────────────────────────────────────────────────────
+# global_costmap:
+#   global_costmap:
+#     ros__parameters:
+#       width: 30
+#       height: 30
+#       rolling_window: true
+#       update_frequency: 1.0
+#       publish_frequency: 1.0
+#       global_frame: map
+#       robot_base_frame: base_link
+#       use_sim_time: false
+#       robot_radius: 0.15
+#       resolution: 0.05
+#       track_unknown_space: true
+#       plugins: ["static_layer", "inflation_layer"]
+
+#       static_layer:
+#         plugin: "nav2_costmap_2d::StaticLayer"
+#         map_subscribe_transient_local: false
+#         topic: /nvblox_node/static_occupancy_grid
+
+#       inflation_layer:
+#         plugin: "nav2_costmap_2d::InflationLayer"
+#         cost_scaling_factor: 3.0
+#         inflation_radius: 0.4
+
+#       always_send_full_costmap: true
+
 # ─────────────────────────────────────────────────────────────────────────────
-#  Local Costmap – fed from /scan (depthimage_to_laserscan output)
+#  Local Costmap — StaticLayer scrolling over nvblox occupancy grid
+# ─────────────────────────────────────────────────────────────────────────────
+#  NOTE: StaticLayer IS compatible with rolling_window — it trims the static
+#  map to the current window as the robot moves.  ObstacleLayer does NOT
+#  support OccupancyGrid as a data_type (only LaserScan / PointCloud2 / Range),
+#  so we use StaticLayer for both costmaps fed from nvblox.
+#  map_subscribe_transient_local: true prevents blocking if Nav2 starts before
+#  nvblox has published its first message.
 # ─────────────────────────────────────────────────────────────────────────────
 local_costmap:
   local_costmap:
@@ -155,31 +247,20 @@ local_costmap:
       publish_frequency: 2.0
       global_frame: odom
       robot_base_frame: base_link
+      transform_tolerance: 1.0
       use_sim_time: false
       rolling_window: true
       width: 5
       height: 5
       resolution: 0.05
       robot_radius: 0.15
-      plugins: ["obstacle_layer", "inflation_layer"]
+      plugins: ["static_layer", "inflation_layer"]
 
-      obstacle_layer:
-        plugin: "nav2_costmap_2d::ObstacleLayer"
-        enabled: true
-        observation_sources: scan
-        scan:
-          topic: /scan
-          max_obstacle_height: 2.0
-          min_obstacle_height: 0.0
-          clearing: true
-          marking: true
-          data_type: "LaserScan"
-          raytrace_max_range: 8.0
-          raytrace_min_range: 0.35
-          obstacle_max_range: 7.5
-          obstacle_min_range: 0.35
-          # Tolerate OAK-D hardware timestamp jitter vs ROS system clock
-          transform_tolerance: 0.7
+      static_layer:
+        plugin: "nav2_costmap_2d::StaticLayer"
+        map_topic: /nvblox_node/static_occupancy_grid
+        map_subscribe_transient_local: false
+        subscribe_to_updates: true
 
       inflation_layer:
         plugin: "nav2_costmap_2d::InflationLayer"
@@ -189,18 +270,19 @@ local_costmap:
       always_send_full_costmap: true
 
 # ─────────────────────────────────────────────────────────────────────────────
-#  Global Costmap – static layer from RTAB-Map + obstacle layer
+#  Global Costmap — static layer from nvblox static_occupancy_grid
 # ─────────────────────────────────────────────────────────────────────────────
 global_costmap:
   global_costmap:
     ros__parameters:
-      width: 20
-      height: 20
-      rolling_window: true
+      # width: 20
+      # height: 20
+      rolling_window: false
       update_frequency: 1.0
       publish_frequency: 1.0
       global_frame: map
       robot_base_frame: base_link
+      transform_tolerance: 1.0
       use_sim_time: false
       robot_radius: 0.15
       resolution: 0.05
@@ -209,8 +291,9 @@ global_costmap:
 
       static_layer:
         plugin: "nav2_costmap_2d::StaticLayer"
-        map_subscribe_transient_local: true
-        # RTAB-Map publishes on /map by default
+        map_subscribe_transient_local: false
+        subscribe_to_updates: true
+        map_topic: "/nvblox_node/static_occupancy_grid" 
 
       inflation_layer:
         plugin: "nav2_costmap_2d::InflationLayer"
@@ -218,7 +301,6 @@ global_costmap:
         inflation_radius: 0.4
 
       always_send_full_costmap: true
-
 # ─────────────────────────────────────────────────────────────────────────────
 #  Planner – allow_unknown enables planning through unexplored space
 # ─────────────────────────────────────────────────────────────────────────────
@@ -289,7 +371,7 @@ velocity_smoother:
     min_velocity: [-1.2, 0.0, -2.0]
     max_accel: [2.5, 0.0, 3.2]
     max_decel: [-2.5, 0.0, -3.2]
-    odom_topic: "odom"
+    odom_topic: "/visual_slam/tracking/odometry"
     odom_duration: 0.1
     deadband_velocity: [0.0, 0.0, 0.0]
     velocity_timeout: 1.0

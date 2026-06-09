@@ -51,7 +51,7 @@ def generate_launch_description() -> LaunchDescription:
             "params_file":     nav2_params_file,
             "use_sim_time":    "false",
             "autostart":       "true",
-            "use_composition":  "False",
+            "use_composition":  "False", 
         }.items(),
     )
 
@@ -59,13 +59,19 @@ def generate_launch_description() -> LaunchDescription:
     #  2. Startup Goal Setter (delayed 7 s for Nav2 activation)
     # =====================================================================
     goal_setter = TimerAction(
-        period=7.0,
+        period=20.0,
         actions=[
             Node(
                 package="prima_navigation",
                 executable="startup_goal_setter",
                 name="startup_goal_setter",
                 output="screen",
+                emulate_tty=True,
+                additional_env={
+                    'PYTHONUNBUFFERED': '1',
+                    'RCUTILS_LOGGING_USE_STDOUT': '1',
+                    'RCUTILS_LOGGING_BUFFERED_STREAM': '0',
+                },
             ),
         ],
     )
@@ -77,7 +83,6 @@ def generate_launch_description() -> LaunchDescription:
         output='screen',
         condition=launch.conditions.IfCondition(enable_bionic_cfg)
     )
-
     return LaunchDescription([
         nav2_launch,
         goal_setter,

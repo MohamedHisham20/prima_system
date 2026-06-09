@@ -2,18 +2,16 @@
 camera_slam.launch.py
 ──────────────────────────────────────────────────────────────────────────────
 Package : prima_perception
-Purpose : Launch the OAK-D Pro camera driver (depthai-ros v3), RTAB-Map
-          visual odometry, RTAB-Map SLAM, and depthimage_to_laserscan.
+Purpose : Launch the OAK-D Pro camera driver, Isaac ROS Visual SLAM (cuVSLAM), 
+          and depthimage_to_laserscan with format conversion for color sensors.
 
 Produces the TF tree:
-  map → odom → base_link → oak → oak_rgb_camera_optical_frame …
+  map → odom → base_link → oak → ... optical frames
 
 Publishes:
-  /map               (nav_msgs/OccupancyGrid)
   /odom              (nav_msgs/Odometry)
   /scan              (sensor_msgs/LaserScan)
-  /oak/rgb/image_raw (sensor_msgs/Image)
-  /oak/stereo/*      (sensor_msgs/Image, CameraInfo)
+  /oak/stereo/* (sensor_msgs/Image, CameraInfo)
 """
 
 from launch import LaunchDescription
@@ -21,9 +19,12 @@ from launch.actions import DeclareLaunchArgument, IncludeLaunchDescription, Time
 from launch.launch_description_sources import PythonLaunchDescriptionSource
 from launch.substitutions import LaunchConfiguration, PathJoinSubstitution
 
-from launch_ros.actions import Node
+from launch_ros.actions import Node, ComposableNodeContainer
+from launch_ros.descriptions import ComposableNode
 from launch_ros.substitutions import FindPackageShare
 
+from ament_index_python.packages import get_package_share_directory
+import os
 
 def generate_launch_description() -> LaunchDescription:
 
@@ -35,6 +36,10 @@ def generate_launch_description() -> LaunchDescription:
         [perception_share, "config", "oak_params.yaml"]
     )
 
+    nvblox_params_file = PathJoinSubstitution(
+        [perception_share, "config", "nvblox_params.yaml"]
+    )
+
     # ─── Arguments ──────────────────────────────────────────────────────
     arg_camera_name = DeclareLaunchArgument(
         "camera_name", default_value="oak",
@@ -42,8 +47,9 @@ def generate_launch_description() -> LaunchDescription:
     )
 
     # =====================================================================
-    #  1. OAK-D Pro Camera (rgbd_pcl pipeline)
+    #  1. OAK-D Pro Camera (rgbd_pcl pipeline + stereo tracking streams)
     # =====================================================================
+    # Note: parent_frame is set to base_link, establishing our robot's core tf
     camera_launch = IncludeLaunchDescription(
         PythonLaunchDescriptionSource(
             PathJoinSubstitution(
@@ -54,6 +60,7 @@ def generate_launch_description() -> LaunchDescription:
             "name":         LaunchConfiguration("camera_name"),
             "params_file":  oak_params_file,
             "parent_frame": "base_link",
+            #we may need to edit later by the physical offset of the OAK-D from the subject's base frame origin
             "cam_pos_x":    "0.0",
             "cam_pos_y":    "0.0",
             "cam_pos_z":    "0.0",
@@ -65,88 +72,111 @@ def generate_launch_description() -> LaunchDescription:
     )
 
     # =====================================================================
-    #  2. RTAB-Map Visual Odometry (RGB-D)
+    #  2. NVIDIA Isaac ROS Visual SLAM (with Image Format Converters)
     # =====================================================================
-    rtabmap_odom = Node(
-        package="rtabmap_odom",
-        executable="rgbd_odometry",
-        name="rgbd_odometry",
-        output="screen",
-        parameters=[{
-            "frame_id":          "base_link",
-            "odom_frame_id":     "odom",
-            "publish_tf":        True,
-            "wait_for_transform": 0.2,
-            "approx_sync":       True,
-            "subscribe_rgbd":    False,
-
-            # Visual odometry tuning (lightweight for laptop)
-            "Odom/Strategy":      "0",       # Frame-to-Map
-            "Vis/EstimationType": "1",       # PnP
-            "Vis/FeatureType":    "8",       # ORB (fast)
-            "Reg/Force3DoF":      "true",    # 2D navigation constraint
-
-            # Low-texture environment fix: relax inlier requirements
-            # Default Vis/MinInliers=20 was unreachable (scene only gives 3-12 matches)
-            "Vis/MinInliers":     "5",       # was 20 — minimum to accept a keyframe
-            "Vis/MaxFeatures":    "1000",    # extract more candidates to find more matches
-            "OdomF2M/MaxSize":    "2000",    # larger local map for feature-sparse scenes
-        }],
+    
+    # Left Camera Converter (camera publishes mono at bgr8 -> cuVSLAM needs mono8)
+    left_format_converter = ComposableNode(
+        package='isaac_ros_image_proc',
+        plugin='nvidia::isaac_ros::image_proc::ImageFormatConverterNode',
+        name='left_image_format_converter',
+        parameters=[{'encoding_desired': 'mono8'}],
         remappings=[
-            ("rgb/image",       "/oak/rgb/image_raw"),
-            ("rgb/camera_info", "/oak/rgb/camera_info"),
-            ("depth/image",     "/oak/stereo/image_raw"),
+            ('image_raw', '/oak/left/image_raw'),
+            ('image', '/stereo_camera/left/image_mono')
+        ]
+    )
+
+    # Right Camera Converter (bgr8 -> mono8)
+    right_format_converter = ComposableNode(
+        package='isaac_ros_image_proc',
+        plugin='nvidia::isaac_ros::image_proc::ImageFormatConverterNode',
+        name='right_image_format_converter',
+        parameters=[{'encoding_desired': 'mono8'}],
+        remappings=[
+            ('image_raw', '/oak/right/image_raw'),
+            ('image', '/stereo_camera/right/image_mono')
+        ]
+    )
+
+    # Not essential, but added for color usage with nvblox
+    rgb_format_converter = ComposableNode(
+        package='isaac_ros_image_proc',
+        plugin='nvidia::isaac_ros::image_proc::ImageFormatConverterNode',
+        name='rgb_image_format_converter',
+        parameters=[{'encoding_desired': 'rgb8'}],
+        remappings=[
+            ('image_raw', '/oak/rgb/image_raw'),
+            ('image',     '/oak/rgb/image_rgb8')
+        ]
+    )
+
+    # Maps the CONVERTED left/right streams to cuVSLAM.
+    visual_slam_node = ComposableNode(
+        name='visual_slam_node',
+        package='isaac_ros_visual_slam',
+        plugin='nvidia::isaac_ros::visual_slam::VisualSlamNode',
+        remappings=[
+            ('visual_slam/image_0', '/stereo_camera/left/image_mono'),
+            ('visual_slam/camera_info_0', '/oak/left/camera_info'),
+            ('visual_slam/image_1', '/stereo_camera/right/image_mono'),
+            ('visual_slam/camera_info_1', '/oak/right/camera_info'),
+            ('visual_slam/imu', '/oak/imu/data'),
         ],
+        parameters=[{
+            'enable_imu_fusion': False,      # Set to True later when IMU is synced
+            'imu_frame': 'oak_imu_frame',
+            'base_frame': 'base_link',       # Match the parent_frame of the camera
+            'odom_frame': 'odom',
+            'map_frame': 'map',
+            'enable_slam': True,             # Enables loop closure and map->odom TF
+            'publish_odom_to_base_tf': True,
+            'publish_map_to_odom_tf': True,
+            'enable_landmarks_view': True,
+            'enable_observations_view': True,
+            'image_jitter_threshold_ms': 200.0,
+        }]
+    )
+
+    # Group all Isaac ROS nodes into one high-efficiency container
+    visual_slam_container = ComposableNodeContainer(
+        name='visual_slam_container',
+        namespace='',
+        package='rclcpp_components',
+        executable='component_container',
+        composable_node_descriptions=[
+            left_format_converter,
+            right_format_converter,
+            visual_slam_node
+        ],
+        output='screen'
     )
 
     # =====================================================================
-    #  3. RTAB-Map SLAM (publishes /map and map → odom TF)
+    #  4. nvblox — 3D Mapping and ESDF Generation
     # =====================================================================
-    rtabmap_slam = Node(
-        package="rtabmap_slam",
-        executable="rtabmap",
-        name="rtabmap",
-        output="screen",
-        parameters=[{
-            "frame_id":            "base_link",
-            "odom_frame_id":       "odom",
-            "map_frame_id":        "map",
-            "publish_tf":          True,
-            "subscribe_depth":     True,
-            "subscribe_rgb":       True,
-            "subscribe_odom_info": False,
-            "approx_sync":         True,
-            "queue_size":          10,
 
-            # Fresh map every session
-            "Rtabmap/DetectionRate":      "1.0",
-            "Mem/NotLinkedNodesKept":     "false",
-
-            # Mapping tuning
-            "RGBD/LinearUpdate":          "0.1",
-            "RGBD/AngularUpdate":         "0.1",
-            "RGBD/OptimizeFromGraphEnd":  "false",
-            "Reg/Force3DoF":              "true",
-
-            # Grid map (2D occupancy for Nav2)
-            "Grid/FromDepth":             "true",
-            "Grid/RangeMax":              "5.0",
-            "Grid/MaxObstacleHeight":     "2.0",
-            "Grid/MinGroundHeight":       "0.0",
-            "Grid/MaxGroundHeight":       "0.05",
-        }],
+    nvblox_node = Node(
+        package='nvblox_ros',
+        executable='nvblox_node',
+        name='nvblox_node',
+        output='screen',
+        parameters=[nvblox_params_file],
         remappings=[
-            ("rgb/image",       "/oak/rgb/image_raw"),
-            ("rgb/camera_info", "/oak/rgb/camera_info"),
-            ("depth/image",     "/oak/stereo/image_raw"),
-            ("odom",            "/odom"),
-        ],
-        arguments=["--delete_db_on_start"],
+            ('camera_0/depth/image',       '/oak/stereo/image_raw'),
+            ('camera_0/depth/camera_info', '/oak/stereo/camera_info'),
+            ('camera_0/color/image',       '/oak/rgb/image_rgb8'),
+            ('camera_0/color/camera_info', '/oak/rgb/camera_info'),
+            # Pose from cuVSLAM
+            ('pose', '/visual_slam/tracking/odometry'),
+        ]
     )
 
+
     # =====================================================================
-    #  4. Depth Image → LaserScan Converter
+    #  3. Depth Image → LaserScan Converter
     # =====================================================================
+    # Used for Nav2 local obstacle avoidance
     depth_to_laserscan = Node(
         package="depthimage_to_laserscan",
         executable="depthimage_to_laserscan_node",
@@ -165,23 +195,30 @@ def generate_launch_description() -> LaunchDescription:
         ],
     )
 
+    health_logger = Node(
+        package='prima_perception',
+        executable='system_health_logger',
+        name='system_health_logger',
+        output='screen',
+    )
+
+
     # ─── Assemble (staggered start for stability) ───────────────────────
     return LaunchDescription([
         arg_camera_name,
 
-        # Camera immediately
+        # 1. Start the camera immediately
         camera_launch,
 
-        # Visual odometry (3 s delay — must start before depth_to_laserscan
-        # so that the oak_right_camera_optical_frame TF is in the buffer
-        # before /scan messages are stamped with it)
-        TimerAction(period=3.0, actions=[rtabmap_odom]),
+        # # 2. Start Laserscan (3s delay to ensure depth stream is up)
+        TimerAction(period=3.0, actions=[depth_to_laserscan]),
 
-        # Depth → LaserScan (5 s delay — starts after rtabmap_odom has had
-        # ~2 s to publish the TF chain; prevents "timestamp earlier than
-        # transform cache" drops in the local costmap message filter)
-        TimerAction(period=5.0, actions=[depth_to_laserscan]),
+        # 3. Start Isaac SLAM engine (3s delay to ensure tracking streams are up)
+        TimerAction(period=3.0, actions=[visual_slam_container]),
 
-        # SLAM mapper (7 s delay)
-        TimerAction(period=7.0, actions=[rtabmap_slam]),
+        #4. Start nvblox (8s delay to ensure SLAM is up)
+        TimerAction(period=8.0, actions=[nvblox_node]), 
+
+        #5. Start health logger
+        TimerAction(period=10.0, actions=[health_logger]),
     ])
