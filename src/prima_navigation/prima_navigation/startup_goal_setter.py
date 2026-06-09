@@ -38,6 +38,7 @@ from geometry_msgs.msg import PoseStamped, TransformStamped
 # Nav2
 from nav2_simple_commander.robot_navigator import BasicNavigator, TaskResult
 
+goal_tolerance = 0.25
 
 class StartupGoalSetter(Node):
     """Wait for SLAM, then send a 10 m forward goal exactly once."""
@@ -69,6 +70,7 @@ class StartupGoalSetter(Node):
 
         # ── Guard flag ──────────────────────────────────────────────────
         self._goal_sent = False
+        self._active_goal = None
 
         # ── Polling timer ───────────────────────────────────────────────
         self._poll_timer = self.create_timer(
@@ -145,7 +147,8 @@ class StartupGoalSetter(Node):
         self.get_logger().info("✅  Nav2 stack is active!")
 
         # 5. Send the goal ──────────────────────────────────────────────
-        self._navigator.goToPose(goal_map)
+        self._active_goal = goal_map
+        self._navigator.goToPose(self._active_goal)
         self._goal_sent = True
         self._poll_timer.cancel()
         self.get_logger().info("🚀  Navigation goal sent! Walk towards it.")
@@ -223,6 +226,26 @@ class StartupGoalSetter(Node):
         return math.atan2(siny_cosp, cosy_cosp)
 
     # ─────────────────────────────────────────────────────────────────────
+    #  Helper: distance to goal
+    # ─────────────────────────────────────────────────────────────────────
+    def _get_distance_to_goal(self) -> float:
+        if self._active_goal is None:
+            return 999.0
+        try:
+            t: TransformStamped = self._tf_buffer.lookup_transform(
+                "map", "base_link",
+                rclpy.time.Time(),
+                timeout=Duration(seconds=self.TF_TIMEOUT_SEC),
+            )
+        except Exception as exc:
+            self.get_logger().warn(f"Failed to lookup transform for distance check: {exc}")
+            return 999.0
+
+        dx = t.transform.translation.x - self._active_goal.pose.position.x
+        dy = t.transform.translation.y - self._active_goal.pose.position.y
+        return math.hypot(dx, dy)
+
+    # ─────────────────────────────────────────────────────────────────────
     #  Goal result monitor
     # ─────────────────────────────────────────────────────────────────────
     def _monitor_callback(self):
@@ -237,15 +260,26 @@ class StartupGoalSetter(Node):
 
         result = self._navigator.getResult()
         if result == TaskResult.SUCCEEDED:
-            self.get_logger().info("🏁  GOAL REACHED — navigation succeeded!")
+            distance = self._get_distance_to_goal()
+            if distance <= goal_tolerance:
+                self.get_logger().info("🏁  GOAL REACHED — navigation succeeded!")
+                self._monitor_timer.cancel()
+            else:
+                self.get_logger().warn(
+                    f"⚠️  False positive detected! Distance is still {distance:.2f} m. "
+                    "Re-sending goal..."
+                )
+                self._navigator.goToPose(self._active_goal)
+                return  # Leave timer active to keep monitoring
         elif result == TaskResult.CANCELED:
             self.get_logger().warn("⚠️   Navigation was cancelled.")
+            self._monitor_timer.cancel()
         elif result == TaskResult.FAILED:
             self.get_logger().error("❌  Navigation FAILED.")
+            self._monitor_timer.cancel()
         else:
             self.get_logger().warn(f"❓  Unknown result: {result}")
-
-        self._monitor_timer.cancel()
+            self._monitor_timer.cancel()
 
 
 # ─────────────────────────────────────────────────────────────────────────────
