@@ -446,7 +446,8 @@ class YoloDetectorNode(Node):
                 marker.pose.position = Point(x=2.0, y=0.0, z=0.5)
 
             # Size based on class heuristic (or default)
-            size = self._estimate_object_size(det["label"])
+            # size = self._estimate_object_size(det["label"])
+            size = self._estimate_bbox_size_from_depth(det)
             marker.scale = Vector3(x=size[0], y=size[1], z=size[2])
 
             # Color based on class
@@ -491,19 +492,45 @@ class YoloDetectorNode(Node):
 
         return markers
 
-    def _estimate_object_size(self, label: str) -> tuple:
-        """Rough size estimates for common obstacle classes (meters)."""
-        sizes = {
-            "person": (0.5, 0.3, 1.7),
-            "chair": (0.4, 0.4, 0.9),
-            "table": (0.8, 0.6, 0.7),
-            "door": (0.9, 0.1, 2.0),
-            "stairs": (1.0, 0.3, 0.2),
-            "car": (2.0, 1.0, 1.5),
-            "bicycle": (1.5, 0.5, 1.0),
-            "motorcycle": (1.8, 0.7, 1.2),
-        }
-        return sizes.get(label, (0.5, 0.5, 0.5))
+    # def _estimate_object_size(self, label: str) -> tuple:
+    #     """Rough size estimates for common obstacle classes (meters)."""
+    #     sizes = {
+    #         "person": (0.5, 0.3, 1.7),
+    #         "chair": (0.4, 0.4, 0.9),
+    #         "table": (0.8, 0.6, 0.7),
+    #         "door": (0.9, 0.1, 2.0),
+    #         "stairs": (1.0, 0.3, 0.2),
+    #         "car": (2.0, 1.0, 1.5),
+    #         "bicycle": (1.5, 0.5, 1.0),
+    #         "motorcycle": (1.8, 0.7, 1.2),
+    #     }
+    #     return sizes.get(label, (0.5, 0.5, 0.5))
+
+    def _estimate_bbox_size_from_depth(self, det: dict) -> tuple:
+        depth = det.get("depth_m")
+        bbox = det.get("bbox")
+        info = self.latest_camera_info
+
+        if depth is None or bbox is None or info is None:
+            return self._estimate_object_size(det["label"])
+
+        x1, y1, x2, y2 = bbox
+        bbox_w_px = max(1, x2 - x1)
+        bbox_h_px = max(1, y2 - y1)
+
+        K = np.array(info["K"]).reshape(3, 3)
+        fx = K[0, 0]
+        fy = K[1, 1]
+
+        width_m = bbox_w_px * depth / fx
+        height_m = bbox_h_px * depth / fy
+
+        # Depth thickness cannot be inferred from a 2D bbox reliably.
+        # Use a small heuristic thickness.
+        thickness_m = max(0.15, min(0.8, width_m * 0.4))
+
+        return (width_m, thickness_m, height_m)
+
 
     def _get_class_color(self, label: str) -> tuple:
         """Distinct colors for visualization."""

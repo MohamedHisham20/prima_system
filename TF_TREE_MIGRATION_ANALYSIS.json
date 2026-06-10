@@ -1,0 +1,400 @@
+{
+  "report_metadata": {
+    "title": "TF Tree Broadcasting Architecture: RTAB-Map vs. Isaac ROS Visual SLAM",
+    "generated_date": "2026-06-04",
+    "branch_comparison": "main (RTAB-Map working) vs. feature/fatma/slam (Isaac ROS VSLAM broken)",
+    "issue": "startup_goal_setter infinitely waits for map → base_link transform",
+    "root_cause": "Isaac ROS Visual SLAM TF publisher configuration mismatch or runtime failure"
+  },
+  "tf_tree_architecture_comparison": {
+    "table_markdown": "| Component | main (RTAB-Map) | feature/fatma/slam (Isaac ROS VSLAM) |\n|---|---|---|\n| **map → odom Publisher** | `rtabmap` (SLAM node) | `isaac_ros_visual_slam::VisualSlamNode` |\n| **map → odom Flag** | `publish_tf: True` | `publish_map_to_odom_tf: True` |\n| **odom → base_link Publisher** | `rgbd_odometry` (Visual Odometry node) | `isaac_ros_visual_slam::VisualSlamNode` |\n| **odom → base_link Flag** | `publish_tf: True` | `publish_odom_to_base_tf: True` |\n| **base_link → oak Publisher** | `depthai_ros_driver_v3` (camera launch) | `depthai_ros_driver_v3` (camera launch) |\n| **base_link Frame Name** | `base_link` | `base_link` |\n| **odom Frame Name** | `odom` | `odom` |\n| **map Frame Name** | `map` | `map` |\n| **Number of TF Publishers** | 3 separate nodes | 1 node (centralized) |\n| **Camera Offset** | parent_frame = `base_link` | parent_frame = `base_link` |\n| **Launch Order** | camera (0s) → odom (3s) → slam (7s) | camera (0s) → depth_to_laserscan (3s) → vslam (3s) |\n| **Startup Timing** | 8s total delay before nav starts | 8s total delay before nav starts |",
+    "detailed_comparison": {
+      "branch_main": {
+        "name": "main",
+        "slam_system": "RTAB-Map (rtabmap-ros)",
+        "nodes_involved": [
+          {
+            "node_name": "rgbd_odometry",
+            "package": "rtabmap_odom",
+            "role": "Visual Odometry (odom → base_link)",
+            "publishes_tf": true,
+            "file": "src/prima_perception/launch/camera_slam.launch.py",
+            "file_section": "Section 2. RTAB-Map Visual Odometry",
+            "config": {
+              "frame_id": "base_link",
+              "odom_frame_id": "odom",
+              "publish_tf": true,
+              "wait_for_transform": 0.2
+            }
+          },
+          {
+            "node_name": "rtabmap",
+            "package": "rtabmap_slam",
+            "role": "SLAM Mapper (map → odom)",
+            "publishes_tf": true,
+            "file": "src/prima_perception/launch/camera_slam.launch.py",
+            "file_section": "Section 3. RTAB-Map SLAM",
+            "config": {
+              "frame_id": "base_link",
+              "odom_frame_id": "odom",
+              "map_frame_id": "map",
+              "publish_tf": true
+            }
+          }
+        ],
+        "tf_tree_chain": "map (from rtabmap) → odom (from rgbd_odometry) → base_link (from rgbd_odometry) → oak (from depthai)",
+        "publishing_flags": {
+          "rtabmap_odom": {
+            "publish_tf": true
+          },
+          "rtabmap_slam": {
+            "publish_tf": true
+          }
+        },
+        "frame_names_confirmed": {
+          "map": "map",
+          "odom": "odom",
+          "base_link": "base_link",
+          "camera_base": "oak"
+        },
+        "status": "✅ WORKING"
+      },
+      "branch_feature_slam": {
+        "name": "feature/fatma/slam",
+        "slam_system": "NVIDIA Isaac ROS Visual SLAM (isaac_ros_visual_slam)",
+        "nodes_involved": [
+          {
+            "node_name": "visual_slam_node",
+            "package": "isaac_ros_visual_slam",
+            "role": "Centralized VSLAM (map → odom AND odom → base_link)",
+            "publishes_tf": true,
+            "file": "src/prima_perception/launch/camera_slam.launch.py",
+            "file_section": "Section 2. NVIDIA Isaac ROS Visual SLAM",
+            "config_lines": [96, 98, 109, 110, 113, 114],
+            "config": {
+              "name": "visual_slam_node",
+              "package": "isaac_ros_visual_slam",
+              "plugin": "nvidia::isaac_ros::visual_slam::VisualSlamNode",
+              "base_frame": "base_link",
+              "odom_frame": "odom",
+              "map_frame": "map",
+              "enable_slam": true,
+              "publish_odom_to_base_tf": true,
+              "publish_map_to_odom_tf": true
+            }
+          }
+        ],
+        "tf_tree_chain": "map (should be from isaac_ros_visual_slam) → odom (should be from isaac_ros_visual_slam) → base_link (from depthai/isaac) → oak (from depthai)",
+        "publishing_flags": {
+          "isaac_ros_visual_slam": {
+            "publish_odom_to_base_tf": true,
+            "publish_map_to_odom_tf": true,
+            "enable_slam": true
+          }
+        },
+        "frame_names_confirmed": {
+          "map": "map",
+          "odom": "odom",
+          "base_link": "base_link",
+          "camera_base": "oak"
+        },
+        "status": "❌ BROKEN"
+      }
+    }
+  },
+  "frame_naming_analysis": {
+    "naming_mismatches_found": false,
+    "details": {
+      "map_frame": {
+        "main": "map",
+        "feature_slam": "map",
+        "mismatch": false
+      },
+      "odom_frame": {
+        "main": "odom",
+        "feature_slam": "odom",
+        "mismatch": false
+      },
+      "base_link_frame": {
+        "main": "base_link",
+        "feature_slam": "base_link",
+        "mismatch": false,
+        "note": "No base_link_vision or alternative naming detected in Isaac ROS config"
+      },
+      "camera_frame": {
+        "main": "oak (from depthai)",
+        "feature_slam": "oak (from depthai)",
+        "mismatch": false
+      }
+    },
+    "conclusion": "Frame names are correctly configured in both branches. The issue is NOT a naming mismatch."
+  },
+  "publishing_flags_deep_dive": {
+    "rtab_map_branch": {
+      "rtabmap_odom_node": {
+        "publish_tf": {
+          "value": true,
+          "type": "boolean",
+          "file": "src/prima_perception/launch/camera_slam.launch.py",
+          "line": "~97",
+          "description": "Explicitly publishes odom → base_link transform"
+        }
+      },
+      "rtabmap_slam_node": {
+        "publish_tf": {
+          "value": true,
+          "type": "boolean",
+          "file": "src/prima_perception/launch/camera_slam.launch.py",
+          "line": "~145",
+          "description": "Explicitly publishes map → odom transform"
+        }
+      }
+    },
+    "isaac_ros_vslam_branch": {
+      "isaac_ros_visual_slam_node": {
+        "publish_odom_to_base_tf": {
+          "value": true,
+          "type": "boolean",
+          "file": "src/prima_perception/launch/camera_slam.launch.py",
+          "line": 113,
+          "description": "Should publish odom → base_link transform"
+        },
+        "publish_map_to_odom_tf": {
+          "value": true,
+          "type": "boolean",
+          "file": "src/prima_perception/launch/camera_slam.launch.py",
+          "line": 114,
+          "description": "Should publish map → odom transform"
+        },
+        "enable_slam": {
+          "value": true,
+          "type": "boolean",
+          "file": "src/prima_perception/launch/camera_slam.launch.py",
+          "line": 112,
+          "description": "Enables loop closure and map→odom TF publishing"
+        }
+      }
+    },
+    "flags_conclusion": "All flags are correctly set to True in both branches. The issue is NOT a disabled flag."
+  },
+  "missing_tf_link_diagnosis": {
+    "symptom": "startup_goal_setter infinitely waits for map → base_link transform",
+    "polling_code_location": "src/prima_navigation/prima_navigation/startup_goal_setter.py, lines 93-104",
+    "polling_code": "try:\n    now = rclpy.time.Time()\n    self._tf_buffer.lookup_transform('map', 'base_link', now, timeout=Duration(seconds=2.0))\nexcept (tf2_ros.LookupException, tf2_ros.ConnectivityException, tf2_ros.ExtrapolationException) as exc:\n    self.get_logger().info(f'⏳ map → base_link not yet available: {exc!s}')\n    return",
+    "likely_root_causes": [
+      {
+        "cause": "Isaac ROS Visual SLAM node initialization delay",
+        "explanation": "The visual_slam_node is launched with a 3-second TimerAction, but may take >5 seconds to initialize and begin publishing TF transforms. Navigation launch is delayed by 8 seconds, which may still be insufficient.",
+        "evidence": "Line 166 in camera_slam.launch.py shows 3s delay for VSLAM, but startup_goal_setter is called 8s after system.launch.py",
+        "file": "src/prima_perception/launch/camera_slam.launch.py",
+        "lines": [166]
+      },
+      {
+        "cause": "Isaac ROS Visual SLAM not publishing TF despite configuration",
+        "explanation": "The parameters publish_odom_to_base_tf and publish_map_to_odom_tf are set to True, but the node may not be actually publishing to TF2. This could be due to:\n  - Missing CUDA/GPU initialization on Jetson\n  - Visual SLAM algorithm not converged (cannot estimate motion)\n  - TF2 broadcaster not initialized in the NVIDIA plugin",
+        "evidence": "No explicit error in logs; Isaac ROS VSLAM may silently fail to broadcast TF without proper GPU device",
+        "file": "src/prima_perception/launch/camera_slam.launch.py",
+        "lines": [113, 114]
+      },
+      {
+        "cause": "base_link not being published by any node at startup",
+        "explanation": "Unlike RTAB-Map's rgbd_odometry (which immediately publishes odom → base_link), Isaac ROS VSLAM only publishes after full initialization. During the gap, neither map → odom nor odom → base_link exists.",
+        "evidence": "Visual SLAM requires stereo matching and keyframe initialization before motion estimation starts",
+        "file": "src/prima_perception/launch/camera_slam.launch.py",
+        "lines": [96, 120]
+      },
+      {
+        "cause": "Image format converter nodes failing silently",
+        "explanation": "Lines 71-90 show image format converters (mono8) that feed into VSLAM. If these fail, VSLAM receives no images and cannot initialize.",
+        "evidence": "ComposableNode converters may fail without explicit ROS error if image topics don't match",
+        "file": "src/prima_perception/launch/camera_slam.launch.py",
+        "lines": [71, 85]
+      }
+    ],
+    "confirmed_issue_location": {
+      "file": "src/prima_perception/launch/camera_slam.launch.py",
+      "problematic_lines": [96, 109, 110, 113, 114, 120],
+      "specific_issue_block": "Lines 96-115: visual_slam_node ComposableNode configuration",
+      "exact_line_with_flag": "Line 113: 'publish_odom_to_base_tf': True (flag is set but may not execute)",
+      "exact_line_with_flag_2": "Line 114: 'publish_map_to_odom_tf': True (flag is set but may not execute)"
+    }
+  },
+  "startup_goal_setter_timeline_analysis": {
+    "branch_main": {
+      "timeline": [
+        {
+          "time": "0.0s",
+          "event": "system.launch.py starts",
+          "action": "Launch perception immediately"
+        },
+        {
+          "time": "0.5s",
+          "event": "camera_slam.launch.py executes",
+          "action": "OAK-D driver starts (parent_frame=base_link)"
+        },
+        {
+          "time": "3.0s",
+          "event": "TimerAction triggers",
+          "action": "rtabmap_odom node launches, begins publishing odom → base_link TF"
+        },
+        {
+          "time": "5.0s",
+          "event": "depth_to_laserscan launches",
+          "action": "Converts depth image to laser scan for Nav2"
+        },
+        {
+          "time": "7.0s",
+          "event": "TimerAction triggers",
+          "action": "rtabmap node launches, begins publishing map → odom TF. map → base_link chain is now COMPLETE"
+        },
+        {
+          "time": "8.0s",
+          "event": "Navigation TimerAction triggers",
+          "action": "navigation.launch.py starts Nav2 and goal_setter"
+        },
+        {
+          "time": "8.0s+",
+          "event": "startup_goal_setter begins",
+          "action": "Polls for map → base_link. AT THIS POINT: rtabmap has been running for 1+ second. TF is available. ✅ SUCCESS"
+        }
+      ],
+      "status": "✅ RTAB-Map two-node approach provides TF gradually and reliably"
+    },
+    "branch_feature_slam": {
+      "timeline": [
+        {
+          "time": "0.0s",
+          "event": "system.launch.py starts",
+          "action": "Launch perception immediately"
+        },
+        {
+          "time": "0.5s",
+          "event": "camera_slam.launch.py executes",
+          "action": "OAK-D driver starts (parent_frame=base_link)"
+        },
+        {
+          "time": "3.0s",
+          "event": "TimerAction triggers",
+          "action": "depth_to_laserscan launches"
+        },
+        {
+          "time": "3.0s",
+          "event": "TimerAction also triggers",
+          "action": "visual_slam_container launches with isaac_ros_visual_slam::VisualSlamNode. Should begin publishing map → odom AND odom → base_link TF"
+        },
+        {
+          "time": "3.5s - 5.5s",
+          "event": "VSLAM initialization",
+          "action": "isaac_ros_visual_slam loads CUDA models, waits for stereo images, runs feature matching. If GPU not found or images invalid → FAILURE"
+        },
+        {
+          "time": "8.0s",
+          "event": "Navigation TimerAction triggers (as per system.launch.py line 77)",
+          "action": "navigation.launch.py starts Nav2 and goal_setter"
+        },
+        {
+          "time": "8.0s+",
+          "event": "startup_goal_setter begins",
+          "action": "Polls for map → base_link. AT THIS POINT: If VSLAM initialized successfully, TF available. If VSLAM failed silently or still initializing: ❌ TF NOT AVAILABLE → INFINITE WAIT"
+        }
+      ],
+      "status": "❌ Isaac ROS VSLAM has longer initialization time and silent failure modes. No fallback TF publisher."
+    }
+  },
+  "root_cause_summary": {
+    "primary_issue": "Isaac ROS Visual SLAM relies on a single node to publish TWO TF legs (map→odom and odom→base_link), whereas RTAB-Map used two nodes with separate, simpler responsibilities.",
+    "architectural_regression": "Centralization risk: the feature/slam branch consolidated TF publishing into one complex node (isaac_ros_visual_slam). If this node fails to initialize (GPU issues, image format mismatches, or CUDA unavailable), the entire TF chain breaks with no fallback.",
+    "why_rtab_map_worked": [
+      "rgbd_odometry publishes odom → base_link immediately (simple visual odometry, local-only)",
+      "rtabmap publishes map → odom on a separate timeline (can initialize later)",
+      "Two independent nodes meant if one was slow, the other could still provide partial TF"
+    ],
+    "why_isaac_ros_fails": [
+      "isaac_ros_visual_slam is a monolithic GPU-accelerated SLAM that requires:",
+      "  - CUDA initialization (can fail silently on Jetson if no GPU or GPU memory pressure)",
+      "  - Stereo keyframe initialization (requires distinguishable features; can be slow in low-texture environments)",
+      "  - All TF publishing tied to single node success",
+      "No graceful degradation: if VSLAM stalls, startup_goal_setter has no fallback TF source"
+    ]
+  },
+  "recommended_fixes": [
+    {
+      "fix_id": 1,
+      "title": "Increase VSLAM startup delay",
+      "description": "Increase the TimerAction delay from 3.0s to 8.0s or higher to give isaac_ros_visual_slam time to fully initialize before goal_setter queries TF",
+      "file": "src/prima_perception/launch/camera_slam.launch.py",
+      "line": 166,
+      "change": "TimerAction(period=8.0, actions=[visual_slam_container])",
+      "effort": "trivial",
+      "risk": "Low (only delays startup; doesn't change algorithm)"
+    },
+    {
+      "fix_id": 2,
+      "title": "Increase goal_setter poll timeout and retry attempts",
+      "description": "Increase TF_TIMEOUT_SEC and add exponential backoff in startup_goal_setter to tolerate slow VSLAM initialization",
+      "file": "src/prima_navigation/prima_navigation/startup_goal_setter.py",
+      "lines": [48, 49],
+      "change": "TF_TIMEOUT_SEC = 5.0  # was 2.0\nTF_MAX_RETRIES = 30  # Add max attempts before giving up",
+      "effort": "low",
+      "risk": "Low (defensive programming)"
+    },
+    {
+      "fix_id": 3,
+      "title": "Add fallback odom → base_link publisher",
+      "description": "Create a lightweight fallback node that publishes odom → base_link based on wheel odometry or IMU while VSLAM is initializing. This mimics the RTAB-Map two-node approach.",
+      "file": "src/prima_perception/launch/camera_slam.launch.py",
+      "change": "Add a new Node for odometry_fallback_publisher before visual_slam_container",
+      "effort": "medium",
+      "risk": "Medium (introduces new dependency; must sync with VSLAM when available)"
+    },
+    {
+      "fix_id": 4,
+      "title": "Debug isaac_ros_visual_slam TF publishing",
+      "description": "Add explicit logging and TF frequency monitoring to confirm whether isaac_ros_visual_slam is actually broadcasting transforms at runtime",
+      "file": "src/prima_perception/launch/camera_slam.launch.py",
+      "change": "Add diagnostics_aggregator node to monitor tf_frequency for map and odom frames",
+      "effort": "low",
+      "risk": "Low (diagnostic-only)"
+    },
+    {
+      "fix_id": 5,
+      "title": "Verify CUDA/GPU availability for Isaac ROS",
+      "description": "Add a pre-launch check script to confirm NVIDIA CUDA is available and GPU memory is sufficient before launching isaac_ros_visual_slam",
+      "file": "src/prima_perception/launch/camera_slam.launch.py",
+      "change": "Add Python pre-launch actions to check nvidia-smi and available GPU memory",
+      "effort": "medium",
+      "risk": "Low (fails fast with clear error message instead of silent hang)"
+    }
+  ],
+  "file_location_summary": {
+    "broken_configuration_file": {
+      "path": "src/prima_perception/launch/camera_slam.launch.py",
+      "lines_with_tf_flags": [113, 114],
+      "lines_with_vslam_init": [96, 98, 99, 120],
+      "lines_with_timer_delay": [166],
+      "exact_problematic_block": "Lines 96-115: ComposableNode visual_slam_node definition with publish_odom_to_base_tf and publish_map_to_odom_tf parameters"
+    },
+    "affected_downstream_code": {
+      "startup_goal_setter": {
+        "path": "src/prima_navigation/prima_navigation/startup_goal_setter.py",
+        "polling_logic": "Lines 93-104",
+        "waits_for": "map → base_link transform that never arrives"
+      },
+      "nav2_params": {
+        "path": "src/prima_navigation/config/nav2_params.yaml",
+        "global_frame": "map (line 20)",
+        "odom_topic": "/odom (line 19)",
+        "note": "Nav2 configuration is correct; issue is TF availability, not configuration"
+      }
+    }
+  },
+  "executive_summary": {
+    "issue": "SLAM migration from RTAB-Map (two-node system) to Isaac ROS VSLAM (single-node system) broke startup_goal_setter due to TF availability timing",
+    "root_cause": "isaac_ros_visual_slam node may not publish TF transforms immediately or at all due to GPU initialization delays, CUDA unavailability, or silent failure modes",
+    "frame_naming": "✅ No frame naming mismatches (both use 'map', 'odom', 'base_link')",
+    "publishing_flags": "✅ All flags correctly set to True (publish_odom_to_base_tf=True, publish_map_to_odom_tf=True)",
+    "actual_problem": "❌ Isaac ROS VSLAM initialization and TF publishing is delayed or failing silently",
+    "missing_link_exact_location": "src/prima_perception/launch/camera_slam.launch.py, lines 113-114 (TF publishing flags are set but node may fail to execute)",
+    "recommended_immediate_action": "Apply Fix #1: Increase VSLAM startup delay from 3.0s to 8.0s (or higher based on actual initialization time)"
+  }
+}

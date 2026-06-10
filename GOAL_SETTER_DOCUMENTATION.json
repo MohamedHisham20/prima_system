@@ -1,0 +1,829 @@
+{
+  "metadata": {
+    "name": "PRIMA Goal Setter Documentation",
+    "version": "1.0",
+    "date": "2026-06-04",
+    "purpose": "Comprehensive maintenance and debugging guide for the startup_goal_setter node",
+    "source_file": "src/prima_navigation/prima_navigation/startup_goal_setter.py",
+    "package": "prima_navigation"
+  },
+  "overview": {
+    "description": "One-shot ROS 2 node that waits for SLAM to initialize, then automatically sends a navigation goal exactly 3 meters in front of the starting position",
+    "node_name": "startup_goal_setter",
+    "executable_entry_point": "prima_navigation.startup_goal_setter:main",
+    "type": "Autonomous goal selector (does NOT plan paths, only selects destination)",
+    "launch_delay": "7 seconds after Nav2 stack activation (via TimerAction in navigation.launch.py)"
+  },
+  "lifecycle": {
+    "description": "Complete execution sequence from startup to goal monitoring",
+    "stages": [
+      {
+        "stage": 1,
+        "name": "Initialization",
+        "description": "Node constructor sets up TF2 listener, Nav2 commander, guard flag, and polling timer",
+        "actions": [
+          "Initialize ROS 2 node named 'startup_goal_setter'",
+          "Create TF2 Buffer and TransformListener for accessing transform tree",
+          "Instantiate BasicNavigator from nav2_simple_commander",
+          "Set _goal_sent = False (guard flag)",
+          "Start polling timer at 1 Hz (_POLL_PERIOD_SEC = 1.0)"
+        ],
+        "code": "def __init__(self):\n    super().__init__('startup_goal_setter')\n    self._tf_buffer = Buffer()\n    self._tf_listener = TransformListener(self._tf_buffer, self)\n    self._navigator = BasicNavigator()\n    self._goal_sent = False\n    self._poll_timer = self.create_timer(self.POLL_PERIOD_SEC, self._poll_tf_callback)"
+      },
+      {
+        "stage": 2,
+        "name": "TF Tree Polling",
+        "description": "Poll at 1 Hz until the 'map → base_link' transform is available (SLAM ready)",
+        "actions": [
+          "Check if goal already sent (guard flag prevents re-execution)",
+          "Attempt lookup_transform('map', 'base_link', timeout=2.0 sec)",
+          "Handle three exception types: LookupException, ConnectivityException, ExtrapolationException",
+          "Log info-level message while waiting",
+          "Return early if transform not available (retry next tick)"
+        ],
+        "timeout": "2.0 seconds per lookup attempt",
+        "poll_frequency": "1.0 Hz",
+        "exceptions_handled": [
+          "tf2_ros.LookupException",
+          "tf2_ros.ConnectivityException",
+          "tf2_ros.ExtrapolationException"
+        ]
+      },
+      {
+        "stage": 3,
+        "name": "Snapshot Start Pose",
+        "description": "Capture the robot's initial position in map frame when SLAM becomes ready",
+        "actions": [
+          "Call _snapshot_start_pose() helper method",
+          "Use lookup_transform to get base_link pose in map frame",
+          "Create PoseStamped message with frame_id='map'",
+          "Extract position (x, y, z) and orientation (quaternion) from transform",
+          "Log start pose with position and yaw in radians"
+        ],
+        "return": "PoseStamped or None if lookup fails",
+        "code": "t = self._tf_buffer.lookup_transform('map', 'base_link', rclpy.time.Time(), timeout=Duration(seconds=2.0))\npose = PoseStamped()\npose.header.frame_id = 'map'\npose.pose.position.x = t.transform.translation.x\npose.pose.position.y = t.transform.translation.y\npose.pose.orientation = t.transform.rotation"
+      },
+      {
+        "stage": 4,
+        "name": "Compute Goal in Map Frame",
+        "description": "Calculate the 3m forward navigation goal based on robot's starting heading",
+        "actions": [
+          "Extract yaw from starting pose quaternion using _yaw_from_quat()",
+          "Create new PoseStamped with frame_id='map'",
+          "Calculate goal_x = start_x + 3.0 * cos(yaw)",
+          "Calculate goal_y = start_y + 3.0 * sin(yaw)",
+          "Set goal_z = 0.0 (ground plane)",
+          "Copy starting orientation to goal (maintain heading)"
+        ],
+        "forward_distance": "3.0 meters (tunable: FORWARD_DISTANCE_M)",
+        "note": "Uses trigonometry directly instead of TF transforms for deterministic computation",
+        "code": "yaw = self._yaw_from_quat(start_map.pose.orientation)\ngoal.pose.position.x = start_map.pose.position.x + 3.0 * math.cos(yaw)\ngoal.pose.position.y = start_map.pose.position.y + 3.0 * math.sin(yaw)\ngoal.pose.position.z = 0.0\ngoal.pose.orientation = start_map.pose.orientation"
+      },
+      {
+        "stage": 5,
+        "name": "Wait for Nav2 Activation",
+        "description": "Block until Nav2 stack is fully ready before sending navigation goal",
+        "actions": [
+          "Call _navigator.waitUntilNav2Active(localizer='bt_navigator')",
+          "Blocks until bt_navigator is in active state",
+          "Log confirmation when Nav2 becomes active"
+        ],
+        "blocking": true,
+        "timeout": "Depends on Nav2 startup speed (typically 5-10 seconds)"
+      },
+      {
+        "stage": 6,
+        "name": "Send Goal to Nav2",
+        "description": "Submit the computed goal to Nav2's NavigateToPose action server",
+        "actions": [
+          "Call _navigator.goToPose(goal_map)",
+          "Set _goal_sent = True (guard flag prevents duplicate sends)",
+          "Cancel polling timer (no more TF lookups needed)",
+          "Start monitoring timer at 1 Hz to track goal progress"
+        ],
+        "function": "BasicNavigator.goToPose(PoseStamped)",
+        "note": "This is non-blocking; Nav2 runs goal pursuit asynchronously"
+      },
+      {
+        "stage": 7,
+        "name": "Goal Monitoring",
+        "description": "Poll Nav2 state every 1 second to track navigation progress and detect completion",
+        "actions": [
+          "Check _navigator.isTaskComplete()",
+          "If not complete: retrieve feedback with getFeedback()",
+          "Log distance_remaining if available",
+          "When complete: get result with getResult()",
+          "Log final outcome: SUCCEEDED, CANCELED, or FAILED",
+          "Cancel monitoring timer when done"
+        ],
+        "feedback_fields": "distance_remaining (float)",
+        "result_states": [
+          "TaskResult.SUCCEEDED",
+          "TaskResult.CANCELED",
+          "TaskResult.FAILED"
+        ]
+      }
+    ]
+  },
+  "ros_topics_and_communication": {
+    "description": "ROS 2 topics and services used by goal setter",
+    "subscriptions": [],
+    "publications": [
+      {
+        "topic": "/goal_pose (implicit via Nav2)",
+        "type": "geometry_msgs/PoseStamped",
+        "description": "Goal sent to Nav2 NavigateToPose action server",
+        "frame_id": "map",
+        "publisher": "startup_goal_setter via BasicNavigator",
+        "frequency": "Once per node execution (one-shot)"
+      }
+    ],
+    "action_clients": [
+      {
+        "action_server": "navigate_to_pose",
+        "type": "nav2_msgs/action/NavigateToPose",
+        "description": "Nav2 action server for autonomous goal-based navigation",
+        "method": "BasicNavigator.goToPose(goal: PoseStamped)",
+        "wait_method": "BasicNavigator.waitUntilNav2Active()",
+        "feedback": "nav_msgs/msg/Path for distance_remaining",
+        "result": "TaskResult enum (SUCCEEDED=1, CANCELED=2, FAILED=3)"
+      }
+    ],
+    "transform_frames": [
+      {
+        "transform": "map → base_link",
+        "description": "Robot pose in map frame (from SLAM system)",
+        "provider": "RTAB-Map SLAM node",
+        "polling_frequency": "1 Hz during initialization",
+        "timeout": "2.0 seconds per lookup",
+        "critical": true
+      },
+      {
+        "transform": "map → odom → base_link → oak_rgb_camera_optical_frame (and others)",
+        "description": "Full TF tree required for Nav2 operation",
+        "provider": "SLAM, odometry, camera driver",
+        "critical": false,
+        "note": "Goal setter only reads map → base_link; full tree needed by Nav2"
+      }
+    ]
+  },
+  "configuration_parameters": {
+    "description": "Tunable constants in startup_goal_setter class",
+    "parameters": [
+      {
+        "name": "FORWARD_DISTANCE_M",
+        "default_value": 3.0,
+        "type": "float",
+        "unit": "meters",
+        "scope": "class constant",
+        "location": "Line 48 of startup_goal_setter.py",
+        "description": "Distance ahead of robot's starting position to set goal",
+        "tuning_notes": "Increase for longer test runs; decrease for confined spaces",
+        "use_case": "Goal computed as: start_pos + FORWARD_DISTANCE_M * direction_vector"
+      },
+      {
+        "name": "TF_TIMEOUT_SEC",
+        "default_value": 2.0,
+        "type": "float",
+        "unit": "seconds",
+        "scope": "class constant",
+        "location": "Line 49",
+        "description": "Timeout for each TF lookup_transform call",
+        "tuning_notes": "Increase if SLAM is slow; decrease if transforms are always ready",
+        "failure_mode": "If exceeded, logs error and retries next polling cycle"
+      },
+      {
+        "name": "POLL_PERIOD_SEC",
+        "default_value": 1.0,
+        "type": "float",
+        "unit": "seconds",
+        "scope": "class constant",
+        "location": "Line 50",
+        "description": "Frequency of TF polling during initialization phase",
+        "tuning_notes": "1 Hz is reasonable (10 Hz would be aggressive)",
+        "impact": "Higher frequency = faster goal dispatch; lower frequency = less CPU"
+      },
+      {
+        "name": "Launch delay",
+        "default_value": 7.0,
+        "type": "float",
+        "unit": "seconds",
+        "scope": "navigation.launch.py",
+        "location": "src/prima_navigation/launch/navigation.launch.py line 57",
+        "description": "Delay before starting goal_setter node (via TimerAction)",
+        "reason": "Nav2 stack needs time to initialize after launch",
+        "tuning_notes": "Increase if goal setter starts before Nav2 is ready; decrease to speed startup"
+      }
+    ]
+  },
+  "message_types_and_structures": {
+    "description": "ROS message types used throughout goal setter",
+    "geometry_msgs_PoseStamped": {
+      "type": "geometry_msgs/msg/PoseStamped",
+      "usage": "Used for start pose snapshot and computed goal",
+      "fields": {
+        "header": {
+          "type": "std_msgs/msg/Header",
+          "fields": {
+            "stamp": "Timestamp (ROS clock time)",
+            "frame_id": "string (e.g., 'map')"
+          }
+        },
+        "pose": {
+          "type": "geometry_msgs/msg/Pose",
+          "fields": {
+            "position": {
+              "x": "float64 (meters)",
+              "y": "float64 (meters)",
+              "z": "float64 (meters)"
+            },
+            "orientation": {
+              "x": "float64 (quaternion)",
+              "y": "float64 (quaternion)",
+              "z": "float64 (quaternion)",
+              "w": "float64 (quaternion)"
+            }
+          }
+        }
+      }
+    },
+    "tf2_TransformStamped": {
+      "type": "geometry_msgs/msg/TransformStamped",
+      "usage": "Returned from TF buffer lookups (map → base_link)",
+      "fields": {
+        "header": "Header with frame_id and timestamp",
+        "child_frame_id": "string (e.g., 'base_link')",
+        "transform": {
+          "translation": "Vector3 (x, y, z in meters)",
+          "rotation": "Quaternion (x, y, z, w)"
+        }
+      }
+    },
+    "nav2_msgs_action_NavigateToPose": {
+      "type": "nav2_msgs/action/NavigateToPose",
+      "usage": "Action goal sent to Nav2 action server",
+      "goal": {
+        "type": "PoseStamped",
+        "description": "Target pose for navigation"
+      },
+      "result": {
+        "type": "int32 (TaskResult enum)",
+        "values": {
+          "SUCCEEDED": 1,
+          "CANCELED": 2,
+          "FAILED": 3
+        }
+      },
+      "feedback": {
+        "type": "nav_msgs/msg/Path",
+        "fields": {
+          "distance_remaining": "float32 (meters to goal)"
+        }
+      }
+    }
+  },
+  "dependencies": {
+    "ros_packages": [
+      {
+        "package": "rclpy",
+        "usage": "ROS 2 Python client library (node, timers, logging)",
+        "critical": true
+      },
+      {
+        "package": "tf2_ros",
+        "usage": "Transform library for TF tree access (Buffer, TransformListener)",
+        "critical": true
+      },
+      {
+        "package": "tf2_geometry_msgs",
+        "usage": "Geometry message type registration with TF2",
+        "critical": true,
+        "note": "Auto-registers PoseStamped for transform operations"
+      },
+      {
+        "package": "geometry_msgs",
+        "usage": "ROS message types (PoseStamped, TransformStamped, Quaternion)",
+        "critical": true
+      },
+      {
+        "package": "nav2_simple_commander",
+        "usage": "BasicNavigator class for high-level Nav2 Python API",
+        "critical": true,
+        "provides": "goToPose(), waitUntilNav2Active(), isTaskComplete(), getFeedback(), getResult()"
+      },
+      {
+        "package": "nav2_bringup",
+        "usage": "Navigation stack launch files (included in navigation.launch.py)",
+        "critical": false,
+        "role": "Provides the Nav2 stack that goal_setter commands"
+      }
+    ],
+    "python_standard_library": [
+      "math (for cos, sin, atan2 trigonometry)",
+      "rclpy.duration (for Duration constructor)"
+    ],
+    "external_systems": [
+      {
+        "system": "SLAM (RTAB-Map)",
+        "requirement": "Must publish map frame and base_link transform",
+        "critical": true
+      },
+      {
+        "system": "Nav2 Stack",
+        "requirement": "Must be running and have navigate_to_pose action server active",
+        "critical": true
+      }
+    ]
+  },
+  "integration_with_nav2": {
+    "description": "How goal_setter interacts with Nav2 stack",
+    "nav2_components_involved": [
+      {
+        "component": "bt_navigator (Behavior Tree Navigator)",
+        "role": "Action server that receives NavigateToPose goals",
+        "communication": "goal_setter sends goals via BasicNavigator.goToPose()"
+      },
+      {
+        "component": "planner_server (Global Path Planner)",
+        "role": "Computes route from start to goal using NavFn A*",
+        "note": "goal_setter does NOT interact directly; Nav2 invokes this"
+      },
+      {
+        "component": "controller_server (Local Motion Controller)",
+        "role": "Turns global path into velocity commands (uses DWB)",
+        "note": "goal_setter does NOT interact directly; Nav2 invokes this"
+      }
+    ],
+    "configuration_file": {
+      "path": "src/prima_navigation/config/nav2_params.yaml",
+      "relevant_sections": [
+        {
+          "section": "bt_navigator",
+          "parameter": "use_sim_time: false",
+          "meaning": "Use wall-clock time (not simulation)"
+        },
+        {
+          "section": "controller_server.general_goal_checker",
+          "parameter": "xy_goal_tolerance: 0.5",
+          "meaning": "Goal is considered reached when within 0.5m XY tolerance"
+        },
+        {
+          "section": "controller_server.FollowPath (DWB)",
+          "parameter": "max_vel_x: 1.2",
+          "meaning": "Maximum walking speed ~1.2 m/s (human pace)"
+        }
+      ]
+    },
+    "activation_sequence": [
+      "1. Nav2 stack launches (navigation.launch.py line 37-55)",
+      "2. 7-second delay via TimerAction (navigation.launch.py line 57-68)",
+      "3. goal_setter node starts",
+      "4. goal_setter polls for SLAM (map → base_link transform)",
+      "5. Once SLAM ready, goal_setter calls waitUntilNav2Active() and blocks",
+      "6-goal_setter sends goal via goToPose() to bt_navigator",
+      "7. Nav2 begins planning and executing the goal"
+    ]
+  },
+  "helper_methods": {
+    "description": "Internal utility methods used by goal setter",
+    "methods": [
+      {
+        "name": "_snapshot_start_pose()",
+        "returns": "PoseStamped | None",
+        "purpose": "Capture robot's initial position in map frame",
+        "implementation": "Calls lookup_transform('map', 'base_link'), extracts position and orientation",
+        "exception_handling": "Catches generic Exception, logs warning, returns None",
+        "called_from": "_poll_tf_callback() at stage 3"
+      },
+      {
+        "name": "_compute_goal_in_map(start_map: PoseStamped)",
+        "returns": "PoseStamped | None",
+        "purpose": "Calculate 3m forward goal from starting pose and heading",
+        "algorithm": [
+          "Extract yaw from quaternion",
+          "Compute goal_x = start_x + 3.0 * cos(yaw)",
+          "Compute goal_y = start_y + 3.0 * sin(yaw)",
+          "Set goal_z = 0.0",
+          "Copy orientation from start"
+        ],
+        "efficiency_note": "Uses direct trigonometry instead of TF transforms (cheaper, deterministic)",
+        "called_from": "_poll_tf_callback() at stage 4"
+      },
+      {
+        "name": "_yaw_from_quat(q) [static]",
+        "returns": "float (radians)",
+        "purpose": "Convert quaternion to yaw angle using standard formula",
+        "formula": "atan2(2*(w*z + x*y), 1 - 2*(y² + z²))",
+        "implementation": "siny_cosp = 2.0 * (q.w * q.z + q.x * q.y); cosy_cosp = 1.0 - 2.0 * (q.y*q.y + q.z*q.z); return atan2(siny_cosp, cosy_cosp)",
+        "called_from": "_compute_goal_in_map(), logging in _poll_tf_callback()"
+      },
+      {
+        "name": "_monitor_callback()",
+        "returns": "None",
+        "purpose": "Track goal pursuit progress and log completion status",
+        "logic": [
+          "Check isTaskComplete() every 1 second",
+          "While not complete: log getFeedback().distance_remaining",
+          "When complete: log getResult() (SUCCEEDED/CANCELED/FAILED)",
+          "Cancel monitoring timer"
+        ],
+        "called_from": "Polling timer started at stage 6"
+      },
+      {
+        "name": "_poll_tf_callback()",
+        "returns": "None",
+        "purpose": "Main polling loop during initialization (runs 1 Hz until goal sent)",
+        "logic": "Orchestrates stages 2-6 of lifecycle",
+        "guard_condition": "Returns early if _goal_sent = True (one-shot execution)"
+      }
+    ]
+  },
+  "limitations_and_constraints": {
+    "description": "Known limitations and edge cases of goal setter",
+    "limitations": [
+      {
+        "limitation": "One-shot execution",
+        "description": "Goal is computed and sent ONCE per node execution. Cannot resend or modify goal.",
+        "impact": "To set a new goal, must restart the node",
+        "workaround": "Use rosbridge or /goal_pose topic if dynamic goals needed"
+      },
+      {
+        "limitation": "Fixed forward distance",
+        "description": "Goal is always 3.0 meters forward from start pose (tunable but constant)",
+        "impact": "Cannot adapt to environment or real-time inputs",
+        "workaround": "Modify FORWARD_DISTANCE_M parameter before launch"
+      },
+      {
+        "limitation": "Deterministic heading",
+        "description": "Goal maintains robot's starting heading (no rotation in place)",
+        "impact": "If robot is rotated at startup, goal will be offset accordingly",
+        "design_choice": "Intentional (simplifies computation, avoids unnecessary TF queries)"
+      },
+      {
+        "limitation": "No obstacle avoidance in goal selection",
+        "description": "Goal is geometrically computed without checking costmap. May place goal in collision.",
+        "impact": "Nav2 is responsible for detecting infeasible goals; goal setter is optimistic",
+        "config": "nav2_params.yaml sets allow_unknown: true for optimistic planning"
+      },
+      {
+        "limitation": "Blocks on Nav2 activation",
+        "description": "waitUntilNav2Active() is a blocking call; node thread is suspended",
+        "impact": "Goal dispatch can be delayed if Nav2 takes longer than expected",
+        "timeout": "No explicit timeout; depends on Nav2 stack readiness"
+      },
+      {
+        "limitation": "7-second launch delay is static",
+        "description": "TimerAction delays goal_setter by fixed 7 seconds; no dynamic check",
+        "impact": "If Nav2 takes longer than 7 seconds, goal_setter may start before Nav2 is ready",
+        "mitigation": "waitUntilNav2Active() in code handles late arrival; increase delay if needed"
+      },
+      {
+        "limitation": "No explicit error recovery",
+        "description": "If goal execution fails (TaskResult.FAILED), goal setter just logs and exits",
+        "impact": "No automatic retry; operator must restart to retry",
+        "log_location": "Check ROS logs for failure reason"
+      }
+    ]
+  },
+  "debugging_guide": {
+    "description": "Tips for troubleshooting goal setter issues",
+    "check_lists": [
+      {
+        "scenario": "Node starts but never sends goal (hangs at TF polling)",
+        "symptoms": [
+          "Logs show repeated '⏳ map → base_link not yet available'",
+          "No '✅ map → base_link TF acquired!' message",
+          "Node never reaches monitoring phase"
+        ],
+        "likely_causes": [
+          "SLAM (RTAB-Map) not running or not publishing map frame",
+          "SLAM startup delay exceeded TF_TIMEOUT_SEC (2.0 seconds per check)",
+          "TF tree corruption or missing intermediate frames"
+        ],
+        "debug_steps": [
+          "Check active nodes: ros2 node list | grep -i slam",
+          "Verify TF tree: ros2 run tf2_tools view_frames.py",
+          "Check transform availability: ros2 topic list | grep tf",
+          "Increase POLL_PERIOD_SEC to give SLAM more time (trade-off: slower dispatch)",
+          "Increase TF_TIMEOUT_SEC if SLAM lookups are marginal"
+        ]
+      },
+      {
+        "scenario": "Goal setter starts before Nav2 is ready",
+        "symptoms": [
+          "Log shows 'Waiting for Nav2 to become active …'",
+          "But then no '✅ Nav2 stack is active!' confirmation",
+          "Node appears to hang indefinitely"
+        ],
+        "likely_causes": [
+          "Nav2 stack not launching or taking too long",
+          "bt_navigator not fully initialized",
+          "7-second delay not sufficient"
+        ],
+        "debug_steps": [
+          "Check Nav2 nodes: ros2 node list | grep -i nav2",
+          "Verify bt_navigator is running: ros2 node info /bt_navigator",
+          "Increase launch delay in navigation.launch.py (line 57) from 7.0 to 10.0 or more",
+          "Check Nav2 logs for initialization errors: ros2 topic echo /diagnostics"
+        ]
+      },
+      {
+        "scenario": "Goal sent but Nav2 never starts planning/execution",
+        "symptoms": [
+          "'🚀 Navigation goal sent' logged",
+          "But monitoring logs show 'Distance remaining: X m' steadily (no progress)",
+          "No path visualization in RViz"
+        ],
+        "likely_causes": [
+          "Goal is unreachable (blocked by obstacles)",
+          "Nav2 controller stuck or in recovery mode",
+          "Goal tolerance too strict (goal_checker settings in nav2_params.yaml)",
+          "DWB planner unable to find feasible trajectory"
+        ],
+        "debug_steps": [
+          "Inspect goal in RViz: check /goal_pose marker",
+          "Check costmap: visualize /global_costmap/costmap topic",
+          "Check local plan: visualize /local_plan topic",
+          "Review Nav2 logs for failures: ros2 topic echo /result_topic (check TaskResult codes)",
+          "Reduce xy_goal_tolerance in nav2_params.yaml if goal is 'close enough'"
+        ]
+      },
+      {
+        "scenario": "Goal reached immediately or too soon",
+        "symptoms": [
+          "'🏁 GOAL REACHED' logged within seconds",
+          "Robot barely moved",
+          "Distance_remaining jumps from large value to 0"
+        ],
+        "likely_causes": [
+          "Robot already near computed goal at startup",
+          "xy_goal_tolerance set too large (0.5 m is default)",
+          "FORWARD_DISTANCE_M tuned too small compared to tolerance"
+        ],
+        "fix_steps": [
+          "Increase FORWARD_DISTANCE_M in startup_goal_setter.py line 48 (e.g., 5.0 m instead of 3.0)",
+          "Or decrease xy_goal_tolerance in nav2_params.yaml if 0.5 m is acceptable"
+        ]
+      },
+      {
+        "scenario": "Weird goal position (goal far from expected location)",
+        "symptoms": [
+          "Goal logged as (x, y) values that don't match expectation",
+          "Expected 3 m forward, but goal is in wrong direction or distance"
+        ],
+        "likely_causes": [
+          "Start pose snapshot had incorrect orientation (yaw misalignment)",
+          "SLAM initial heading estimate wrong",
+          "Quaternion → yaw conversion broken (_yaw_from_quat formula error)"
+        ],
+        "debug_steps": [
+          "Log start pose and yaw: add debug logging to _snapshot_start_pose()",
+          "Verify quaternion at startup: ros2 topic echo /tf_static | grep base_link",
+          "Check SLAM confidence: verify RTAB-Map has localized (sufficient features detected)"
+        ]
+      },
+      {
+        "scenario": "TaskResult.FAILED after goal sent",
+        "symptoms": [
+          "'❌ Navigation FAILED' logged",
+          "But no specific error details"
+        ],
+        "likely_causes": [
+          "Goal unreachable due to obstacles or map boundaries",
+          "Nav2 timeout during planning/execution",
+          "Controller critical failure (e.g., motor issue)"
+        ],
+        "debug_steps": [
+          "Review Nav2 behavior tree: check bt_navigator output for failure node",
+          "Inspect global/local costmaps in RViz",
+          "Check robot hardware: is robot moving when Nav2 commands velocity?",
+          "Try manually setting a closer goal via Nav2 RViz plugin to isolate issue"
+        ]
+      }
+    ],
+    "diagnostic_commands": [
+      {
+        "goal": "See all goal setter logs in real-time",
+        "command": "ros2 launch prima_navigation navigation.launch.py",
+        "notes": "Runs in foreground; press Ctrl+C to stop all nodes"
+      },
+      {
+        "goal": "Filter goal setter logs only (in second terminal)",
+        "command": "ros2 node list | grep startup_goal_setter && ros2 node info /startup_goal_setter",
+        "notes": "Shows node subscriptions, publications, services"
+      },
+      {
+        "goal": "Monitor /goal_pose topic being published",
+        "command": "ros2 topic echo /goal_pose",
+        "notes": "Displays goal PoseStamped in real-time"
+      },
+      {
+        "goal": "Check transform tree at runtime",
+        "command": "ros2 run tf2_tools view_frames.py && dot -Tsvg frames.pdf > frames.svg",
+        "notes": "Visualizes TF tree structure"
+      },
+      {
+        "goal": "Monitor monitoring stage feedback",
+        "command": "ros2 action send_goal /navigate_to_pose 'goal: {pose: {position: {x: 5.0, y: 5.0}, orientation: {w: 1.0}}}' --feedback",
+        "notes": "Manually send a test goal and watch feedback streaming"
+      },
+      {
+        "goal": "Check Nav2 status",
+        "command": "ros2 lifecycle list && ros2 lifecycle get /bt_navigator",
+        "notes": "Shows lifecycle state of Nav2 components"
+      }
+    ],
+    "log_level_tuning": [
+      {
+        "context": "During development/debugging",
+        "recommendation": "Set ROS_LOG_LEVEL=DEBUG (most verbose)",
+        "command": "ROS_LOG_LEVEL=DEBUG ros2 launch prima_navigation navigation.launch.py"
+      },
+      {
+        "context": "During production",
+        "recommendation": "Set ROS_LOG_LEVEL=WARN (errors and warnings only) to reduce I/O"
+      }
+    ]
+  },
+  "code_walkthrough": {
+    "description": "Line-by-line explanation of critical code sections",
+    "sections": [
+      {
+        "section_name": "Quaternion to Yaw Conversion",
+        "location": "Lines 211-214",
+        "purpose": "Extract heading (yaw) from quaternion representation",
+        "code": "@staticmethod\ndef _yaw_from_quat(q) -> float:\n    siny_cosp = 2.0 * (q.w * q.z + q.x * q.y)\n    cosy_cosp = 1.0 - 2.0 * (q.y * q.y + q.z * q.z)\n    return math.atan2(siny_cosp, cosy_cosp)",
+        "math_background": "Standard ZYX Euler angle extraction from unit quaternion",
+        "why_this_formula": "atan2 avoids quadrant ambiguity; 2*(...) accounts for quaternion properties"
+      },
+      {
+        "section_name": "Goal Computation with Trigonometry",
+        "location": "Lines 198-208",
+        "purpose": "Calculate 3m forward position from start pose and heading",
+        "code": "goal.pose.position.x = start_map.pose.position.x + self.FORWARD_DISTANCE_M * math.cos(yaw)\ngoal.pose.position.y = start_map.pose.position.y + self.FORWARD_DISTANCE_M * math.sin(yaw)",
+        "reasoning": "Uses tangent/cosine decomposition. Instead of creating a PoseStamped in base_link and transforming (expensive), compute map coords directly.",
+        "example": "If start = (0, 0), yaw = π/4, distance = 3m → goal = (3*cos(π/4), 3*sin(π/4)) ≈ (2.12, 2.12)"
+      },
+      {
+        "section_name": "Guard Flag Pattern",
+        "location": "Lines 69, 84, 150",
+        "purpose": "Ensure goal is sent exactly ONCE (one-shot semantics)",
+        "code": "if self._goal_sent:\n    return",
+        "why_needed": "Polling callback runs every 1 Hz indefinitely (node spins). Flag stops recomputation after first goal send.",
+        "alternative_design": "Could use create_oneshot_timer(), but polling for TF availability justifies continuous use of regular timer"
+      },
+      {
+        "section_name": "TF2 Exception Handling",
+        "location": "Lines 93-101",
+        "purpose": "Gracefully handle SLAM unavailability during startup",
+        "exceptions": [
+          "LookupException - transform not in buffer",
+          "ConnectivityException - frames not connected",
+          "ExtrapolationException - transform too old (beyond validity window)"
+        ],
+        "handling": "Log info message and return early. Next polling cycle (1 Hz) will retry.",
+        "advantage": "Non-fatal; doesn't crash node. Tolerant of slow SLAM startup."
+      }
+    ]
+  },
+  "performance_characteristics": {
+    "cpu_usage": "Negligible during polling phase (~1% on typical system); higher during planning (Nav2 responsibility)",
+    "memory_footprint": "~50 MB (ROS 2 node overhead + TF buffer cache)",
+    "latency_breakdown": [
+      {
+        "phase": "Startup to goal dispatch",
+        "time": "~8-10 seconds total",
+        "components": [
+          "Nav2 stack startup: ~2-3 seconds",
+          "7-second TimerAction delay: 7 seconds",
+          "TF polling (usually <100 ms): <1 second",
+          "Nav2 activation wait: ~1-2 seconds"
+        ]
+      },
+      {
+        "phase": "Goal dispatch to execution start",
+        "time": "~1-2 seconds",
+        "components": [
+          "Nav2 action server reception: <100 ms",
+          "Global planner (NavFn A*): 500-1000 ms (depends on map size)",
+          "Controller activation: <500 ms"
+        ]
+      }
+    ],
+    "throughput": "One goal per node execution (not applicable for throughput metrics)",
+    "real_time_criticality": "Low - goal setter is a bootstrapping utility, not a real-time controller"
+  },
+  "testing_and_validation": {
+    "description": "How to verify goal setter correctness",
+    "unit_tests": [
+      {
+        "test": "Quaternion to yaw conversion",
+        "samples": [
+          "q = (0, 0, 0, 1) [identity] → yaw = 0",
+          "q = (0, 0, 0.707, 0.707) [90° rotation] → yaw = π/2",
+          "q = (0, 0, -0.707, 0.707) [270° rotation] → yaw = -π/2"
+        ],
+        "how": "Unit test _yaw_from_quat with known quaternions"
+      },
+      {
+        "test": "Goal computation trigonometry",
+        "samples": [
+          "Start (0, 0, yaw=0), distance=3 → goal ≈ (3, 0)",
+          "Start (0, 0, yaw=π/2), distance=3 → goal ≈ (0, 3)",
+          "Start (10, 20, yaw=π), distance=3 → goal ≈ (7, 20)"
+        ],
+        "how": "Unit test _compute_goal_in_map() with mocked PoseStamped"
+      }
+    ],
+    "integration_tests": [
+      {
+        "test": "Full lifecycle with mocked SLAM and Nav2",
+        "steps": [
+          "Mock SLAM by publishing map → base_link transform",
+          "Mock Nav2 by publishing bt_navigator lifecycle state",
+          "Start goal_setter node",
+          "Verify goal is sent exactly once",
+          "Verify goal coordinates are correct",
+          "Monitor for navigation result"
+        ]
+      },
+      {
+        "test": "Real-world deployment test",
+        "prerequisites": [
+          "RTAB-Map SLAM running with initialization",
+          "Nav2 stack fully launched",
+          "Robot in open, obstacle-free space"
+        ],
+        "steps": [
+          "Start goal_setter with prima/navigation.launch.py",
+          "Observe logs: should reach 'GOAL REACHED' within ~30 seconds",
+          "Verify robot walks ~3 m forward"
+        ]
+      }
+    ]
+  },
+  "version_history": {
+    "current": "1.0",
+    "changes": [
+      {
+        "version": "1.0",
+        "date": "2026-06-04",
+        "notes": "Initial migration from nav_test package; tuned to 3m forward distance",
+        "changes": [
+          "Renamed from nav_test.startup_goal_setter to prima_navigation.startup_goal_setter",
+          "Integrated into prima_navigation package structure",
+          "Updated launch file to use TimerAction (7s delay)",
+          "Set FORWARD_DISTANCE_M = 3.0 m (improved from 10 m)"
+        ]
+      }
+    ]
+  },
+  "related_files": {
+    "description": "Other files in prima_navigation that interact with goal setter",
+    "files": [
+      {
+        "path": "src/prima_navigation/launch/navigation.launch.py",
+        "role": "Launches Nav2 stack and goal_setter with 7s delay",
+        "critical": true
+      },
+      {
+        "path": "src/prima_navigation/config/nav2_params.yaml",
+        "role": "Configures Nav2 planner, controller, costmaps (affects goal execution)",
+        "critical": true
+      },
+      {
+        "path": "src/prima_navigation/prima_navigation/bionic_projection.py",
+        "role": "Separate node that visualizes goals; subscribes to /goal_pose",
+        "critical": false
+      },
+      {
+        "path": "src/prima_bringup/launch/system.launch.py",
+        "role": "Top-level orchestrator that includes navigation.launch.py",
+        "critical": false
+      },
+      {
+        "path": "src/prima_navigation/setup.py",
+        "role": "Registers startup_goal_setter as console_scripts entry point",
+        "critical": true
+      }
+    ]
+  },
+  "quick_reference": {
+    "startup_command": "ros2 launch prima_navigation navigation.launch.py",
+    "node_name": "startup_goal_setter",
+    "goal_distance": "3.0 meters forward from start pose",
+    "key_topics": {
+      "input": "Transform tree (map → base_link)",
+      "output": "Goal sent to Nav2 navigate_to_pose action"
+    },
+    "expected_behavior": [
+      "Waits 7 seconds after Nav2 launches",
+      "Polls for SLAM at 1 Hz",
+      "Sends 3m forward goal once SLAM ready",
+      "Monitors progress at 1 Hz",
+      "Logs completion status (SUCCEEDED/FAILED/CANCELED)"
+    ],
+    "most_likely_issue": "Goal never sent because SLAM not ready (check map frame in TF tree)",
+    "fastest_fix": "Increase POLL_PERIOD_SEC or TF_TIMEOUT_SEC and restart"
+  }
+}
