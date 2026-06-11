@@ -512,7 +512,8 @@ class YoloDetectorNode(Node):
         info = self.latest_camera_info
 
         if depth is None or bbox is None or info is None:
-            return self._estimate_object_size(det["label"])
+            # return self._estimate_object_size(det["label"])
+            return self._estimate_bbox_size_from_depth(det)
 
         x1, y1, x2, y2 = bbox
         bbox_w_px = max(1, x2 - x1)
