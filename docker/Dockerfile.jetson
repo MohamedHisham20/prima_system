@@ -116,7 +116,8 @@ RUN python3 -m pip install --upgrade pip && \
     "https://github.com/ultralytics/assets/releases/download/v0.0.0/torch-2.5.0a0+872d972e41.nv24.08-cp310-cp310-linux_aarch64.whl" && \
     python3 -m pip install --no-cache-dir --no-deps \
     "https://github.com/ultralytics/assets/releases/download/v0.0.0/torchvision-0.20.0a0+afc54f7-cp310-cp310-linux_aarch64.whl" && \
-    python3 -m pip install --no-cache-dir --no-deps ultralytics
+    python3 -m pip install --no-cache-dir --no-deps ultralytics && \
+    python3 -m pip install --no-cache-dir deep-sort-realtime
 
     # ── 7. Workspace setup & Sourcing Chain ──────────────────────────────────────
 WORKDIR /ros2_ws

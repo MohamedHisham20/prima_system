@@ -29,3 +29,12 @@ yolo_detector:
     # Class filtering (empty list = all COCO classes)
     # target_classes: ["person", "chair", "table", "door", "stairs", "car", "bicycle", "bottle", "window", "ceiling-fan"]
     target_classes: ['person', 'bicycle','car','motorcycle','bus','train','truck','traffic light','fire hydrant','stop sign','bench']
+
+    # DeepSORT tracking (optional — set enable_tracking: true to publish IDs + velocity)
+    enable_tracking: false
+    tracked_objects_topic: "/deepsort/tracked_objects"
+    track_max_age: 30
+    track_n_init: 3
+    track_embedder_gpu: true
+    track_velocity_smoothing: 0.3
+    track_draw_on_overlay: true
