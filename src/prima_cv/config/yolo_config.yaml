@@ -31,7 +31,7 @@ yolo_detector:
     target_classes: ['person', 'bicycle','car','motorcycle','bus','train','truck','traffic light','fire hydrant','stop sign','bench']
 
     # DeepSORT tracking (optional — set enable_tracking: true to publish IDs + velocity)
-    enable_tracking: false
+    enable_tracking: true
     tracked_objects_topic: "/deepsort/tracked_objects"
     track_max_age: 30
     track_n_init: 3

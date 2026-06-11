@@ -363,6 +363,9 @@ class YoloDetectorNode(Node):
                 cv_image, detections, timestamp
             )
             if self.tracked_pub is not None:
+                self.get_logger().info(
+                    f"Tracks: {self._latest_tracks[:1]}"
+                )
                 track_payload = {
                     "timestamp": timestamp,
                     "frame_id": self.frame_id,
@@ -652,19 +655,22 @@ class YoloDetectorNode(Node):
 
         return markers
 
-    # def _estimate_object_size(self, label: str) -> tuple:
-    #     """Rough size estimates for common obstacle classes (meters)."""
-    #     sizes = {
-    #         "person": (0.5, 0.3, 1.7),
-    #         "chair": (0.4, 0.4, 0.9),
-    #         "table": (0.8, 0.6, 0.7),
-    #         "door": (0.9, 0.1, 2.0),
-    #         "stairs": (1.0, 0.3, 0.2),
-    #         "car": (2.0, 1.0, 1.5),
-    #         "bicycle": (1.5, 0.5, 1.0),
-    #         "motorcycle": (1.8, 0.7, 1.2),
-    #     }
-    #     return sizes.get(label, (0.5, 0.5, 0.5))
+    def _estimate_object_size(self, label: str) -> tuple:
+        """Rough size estimates for common obstacle classes (meters)."""
+        sizes = {
+        "person": (0.55, 0.35, 1.70),
+        "bicycle": (0.60, 1.70, 1.10),
+        "car": (1.80, 4.50, 1.50),    
+        "motorcycle": (0.80, 2.10, 1.20),      
+        "bus": (2.50, 12.00, 3.20),            
+        "train": (3.00, 20.00, 4.00),          
+        "truck": (2.50, 8.00, 3.00),           
+        "traffic light": (0.40, 0.40, 3.50),   
+        "fire hydrant": (0.45, 0.45, 0.90),    
+        "stop sign": (0.75, 0.05, 0.75),       
+        "bench": (1.50, 0.60, 0.90),           
+    }
+        return sizes.get(label, (0.5, 0.5, 0.5))
 
     def _estimate_bbox_size_from_depth(self, det: dict) -> tuple:
         depth = det.get("depth_m")
@@ -672,8 +678,16 @@ class YoloDetectorNode(Node):
         info = self.latest_camera_info
 
         if depth is None or bbox is None or info is None:
+            self.get_logger().warn(
+                f"Cannot estimate bbox size: "
+                f"depth={depth is None}, "
+                f"bbox={bbox is None}, "
+                f"camera_info={info is None}"
+            )
             # return self._estimate_object_size(det["label"])
-            return self._estimate_bbox_size_from_depth(det)
+            # return self._estimate_bbox_size_from_depth(det)
+            return self._estimate_object_size(det.get("label", "unknown"))
+            # return None
 
         x1, y1, x2, y2 = bbox
         bbox_w_px = max(1, x2 - x1)
