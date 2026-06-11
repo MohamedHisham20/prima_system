@@ -19,12 +19,9 @@ from launch.actions import DeclareLaunchArgument, IncludeLaunchDescription, Time
 from launch.launch_description_sources import PythonLaunchDescriptionSource
 from launch.substitutions import LaunchConfiguration, PathJoinSubstitution
 
-from launch_ros.actions import Node, ComposableNodeContainer
+from launch_ros.actions import Node, LoadComposableNodes
 from launch_ros.descriptions import ComposableNode
 from launch_ros.substitutions import FindPackageShare
-
-from ament_index_python.packages import get_package_share_directory
-import os
 
 def generate_launch_description() -> LaunchDescription:
 
@@ -47,9 +44,8 @@ def generate_launch_description() -> LaunchDescription:
     )
 
     # =====================================================================
-    #  1. OAK-D Pro Camera (rgbd_pcl pipeline + stereo tracking streams)
+    #  1. OAK-D Pro Camera (Spawns the 'visual_slam_container' immediately)
     # =====================================================================
-    # Note: parent_frame is set to base_link, establishing our robot's core tf
     camera_launch = IncludeLaunchDescription(
         PythonLaunchDescriptionSource(
             PathJoinSubstitution(
@@ -60,7 +56,6 @@ def generate_launch_description() -> LaunchDescription:
             "name":         LaunchConfiguration("camera_name"),
             "params_file":  oak_params_file,
             "parent_frame": "base_link",
-            #we may need to edit later by the physical offset of the OAK-D from the subject's base frame origin
             "cam_pos_x":    "0.0",
             "cam_pos_y":    "0.0",
             "cam_pos_z":    "0.0",
@@ -68,14 +63,15 @@ def generate_launch_description() -> LaunchDescription:
             "cam_pitch":    "0.0",
             "cam_yaw":      "0.0",
             "use_rviz":     "false",
+            "container_name": "visual_slam_container" # Driver will create this container process
         }.items(),
     )
 
     # =====================================================================
-    #  2. NVIDIA Isaac ROS Visual SLAM (with Image Format Converters)
+    #  2. NVIDIA Isaac ROS Visual SLAM Components
     # =====================================================================
     
-    # Left Camera Converter (camera publishes mono at bgr8 -> cuVSLAM needs mono8)
+    # Left Camera Converter (bgr8 -> mono8)
     left_format_converter = ComposableNode(
         package='isaac_ros_image_proc',
         plugin='nvidia::isaac_ros::image_proc::ImageFormatConverterNode',
@@ -99,18 +95,6 @@ def generate_launch_description() -> LaunchDescription:
         ]
     )
 
-    # Not essential, but added for color usage with nvblox
-    rgb_format_converter = ComposableNode(
-        package='isaac_ros_image_proc',
-        plugin='nvidia::isaac_ros::image_proc::ImageFormatConverterNode',
-        name='rgb_image_format_converter',
-        parameters=[{'encoding_desired': 'rgb8'}],
-        remappings=[
-            ('image_raw', '/oak/rgb/image_raw'),
-            ('image',     '/oak/rgb/image_rgb8')
-        ]
-    )
-
     # Maps the CONVERTED left/right streams to cuVSLAM.
     visual_slam_node = ComposableNode(
         name='visual_slam_node',
@@ -126,10 +110,10 @@ def generate_launch_description() -> LaunchDescription:
         parameters=[{
             'enable_imu_fusion': False,      # Set to True later when IMU is synced
             'imu_frame': 'oak_imu_frame',
-            'base_frame': 'base_link',       # Match the parent_frame of the camera
+            'base_frame': 'base_link',       
             'odom_frame': 'odom',
             'map_frame': 'map',
-            'enable_slam': True,             # Enables loop closure and map->odom TF
+            'enable_slam': True,             
             'publish_odom_to_base_tf': True,
             'publish_map_to_odom_tf': True,
             'enable_landmarks_view': True,
@@ -138,24 +122,19 @@ def generate_launch_description() -> LaunchDescription:
         }]
     )
 
-    # Group all Isaac ROS nodes into one high-efficiency container
-    visual_slam_container = ComposableNodeContainer(
-        name='visual_slam_container',
-        namespace='',
-        package='rclcpp_components',
-        executable='component_container',
+    # Dynamic Loader: Injects Isaac ROS nodes into the existing camera container
+    visual_slam_nodes_loader = LoadComposableNodes(
+        target_container='/oak_container',
         composable_node_descriptions=[
             left_format_converter,
             right_format_converter,
             visual_slam_node
-        ],
-        output='screen'
+        ]
     )
 
     # =====================================================================
-    #  4. nvblox — 3D Mapping and ESDF Generation
+    #  3. nvblox — 3D Mapping and ESDF Generation
     # =====================================================================
-
     nvblox_node = Node(
         package='nvblox_ros',
         executable='nvblox_node',
@@ -165,35 +144,32 @@ def generate_launch_description() -> LaunchDescription:
         remappings=[
             ('camera_0/depth/image',       '/oak/stereo/image_raw'),
             ('camera_0/depth/camera_info', '/oak/stereo/camera_info'),
-            ('camera_0/color/image',       '/oak/rgb/image_rgb8'),
+            ('camera_0/color/image',       '/oak/rgb/image_raw'), # Adjusted to pass raw directly if needed
             ('camera_0/color/camera_info', '/oak/rgb/camera_info'),
-            # Pose from cuVSLAM
             ('pose', '/visual_slam/tracking/odometry'),
         ]
     )
 
-
     # =====================================================================
-    #  3. Depth Image → LaserScan Converter
+    #  4. Depth Image → LaserScan Converter
     # =====================================================================
-    # Used for Nav2 local obstacle avoidance
-    depth_to_laserscan = Node(
-        package="depthimage_to_laserscan",
-        executable="depthimage_to_laserscan_node",
-        name="depthimage_to_laserscan",
-        output="screen",
-        parameters=[{
-            "output_frame": "oak_right_camera_optical_frame",
-            "scan_height":  10,
-            "range_min":    0.35,
-            "range_max":    8.0,
-        }],
-        remappings=[
-            ("depth",             "/oak/stereo/image_raw"),
-            ("depth_camera_info", "/oak/stereo/camera_info"),
-            ("scan",              "/scan"),
-        ],
-    )
+    #depth_to_laserscan = Node(
+    #     package="depthimage_to_laserscan",
+    #     executable="depthimage_to_laserscan_node",
+    #     name="depthimage_to_laserscan",
+    #     output="screen",
+    #     parameters=[{
+    #         "output_frame": "oak_right_camera_optical_frame",
+    #         "scan_height":  10,
+    #         "range_min":    0.35,
+    #         "range_max":    8.0,
+    #     }],
+    #     remappings=[
+    #         ("depth",              "/oak/stereo/image_raw"),
+    #         ("depth_camera_info", "/oak/stereo/camera_info"),
+    #         ("scan",              "/scan"),
+    #     ],
+    # )
 
     health_logger = Node(
         package='prima_perception',
@@ -202,23 +178,22 @@ def generate_launch_description() -> LaunchDescription:
         output='screen',
     )
 
-
-    # ─── Assemble (staggered start for stability) ───────────────────────
+    # ─── Assemble (Staggered start for stability) ───────────────────────
     return LaunchDescription([
         arg_camera_name,
 
-        # 1. Start the camera immediately
+        # 1. Start the camera driver container immediately
         camera_launch,
 
-        # # 2. Start Laserscan (3s delay to ensure depth stream is up)
-        TimerAction(period=3.0, actions=[depth_to_laserscan]),
+        # 2. Start Laserscan (3s delay)
+        #TimerAction(period=3.0, actions=[depth_to_laserscan]),
 
-        # 3. Start Isaac SLAM engine (3s delay to ensure tracking streams are up)
-        TimerAction(period=3.0, actions=[visual_slam_container]),
+        # 3. Load Isaac SLAM nodes into the active camera container (3s delay)
+        TimerAction(period=3.0, actions=[visual_slam_nodes_loader]),
 
-        #4. Start nvblox (8s delay to ensure SLAM is up)
+        # 4. Start nvblox (8s delay)
         TimerAction(period=8.0, actions=[nvblox_node]), 
 
-        #5. Start health logger
+        # 5. Start health logger
         TimerAction(period=10.0, actions=[health_logger]),
     ])

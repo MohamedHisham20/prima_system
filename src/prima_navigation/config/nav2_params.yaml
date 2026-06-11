@@ -145,91 +145,6 @@ controller_server:
       RotateToGoal.slowing_factor: 5.0
       RotateToGoal.lookahead_time: -1.0
 
-# # ─────────────────────────────────────────────────────────────────────────────
-# #  Local Costmap – fed from nvblox 
-# # ─────────────────────────────────────────────────────────────────────────────
-# local_costmap:
-#   local_costmap:
-#     ros__parameters:
-#       update_frequency: 5.0
-#       publish_frequency: 2.0
-#       global_frame: odom
-#       robot_base_frame: base_link
-#       use_sim_time: false
-#       rolling_window: true
-#       width: 5
-#       height: 5
-#       resolution: 0.05
-#       robot_radius: 0.15
-#       plugins: ["obstacle_layer", "inflation_layer"]
-
-#       # obstacle_layer:
-#       #   plugin: "nav2_costmap_2d::ObstacleLayer"
-#       #   enabled: true
-#       #   observation_sources: scan
-#       #   scan:
-#       #     topic: /scan
-#       #     max_obstacle_height: 2.0
-#       #     min_obstacle_height: 0.0
-#       #     clearing: true
-#       #     marking: true
-#       #     data_type: "LaserScan"
-#       #     raytrace_max_range: 8.0
-#       #     raytrace_min_range: 0.35
-#       #     obstacle_max_range: 7.5
-#       #     obstacle_min_range: 0.35
-#       #     # Tolerate OAK-D hardware timestamp jitter vs ROS system clock
-#       #     transform_tolerance: 0.7
-
-#       obstacle_layer:
-#         plugin: "nav2_costmap_2d::ObstacleLayer"
-#         enabled: true
-#         observation_sources: nvblox_slice
-#         nvblox_slice:
-#           topic: /nvblox_node/static_map_slice 
-#           data_type: "OccupancyGrid"          
-#           clearing: true
-#           marking: true
-#           transform_tolerance: 0.7
-
-#       inflation_layer:
-#         plugin: "nav2_costmap_2d::InflationLayer"
-#         cost_scaling_factor: 3.0
-#         inflation_radius: 0.4
-
-#       always_send_full_costmap: true
-
-# # ─────────────────────────────────────────────────────────────────────────────
-# #  Global Costmap – static layer from RTAB-Map + obstacle layer
-# # ─────────────────────────────────────────────────────────────────────────────
-# global_costmap:
-#   global_costmap:
-#     ros__parameters:
-#       width: 30
-#       height: 30
-#       rolling_window: true
-#       update_frequency: 1.0
-#       publish_frequency: 1.0
-#       global_frame: map
-#       robot_base_frame: base_link
-#       use_sim_time: false
-#       robot_radius: 0.15
-#       resolution: 0.05
-#       track_unknown_space: true
-#       plugins: ["static_layer", "inflation_layer"]
-
-#       static_layer:
-#         plugin: "nav2_costmap_2d::StaticLayer"
-#         map_subscribe_transient_local: false
-#         topic: /nvblox_node/static_occupancy_grid
-
-#       inflation_layer:
-#         plugin: "nav2_costmap_2d::InflationLayer"
-#         cost_scaling_factor: 3.0
-#         inflation_radius: 0.4
-
-#       always_send_full_costmap: true
-
 # ─────────────────────────────────────────────────────────────────────────────
 #  Local Costmap — StaticLayer scrolling over nvblox occupancy grid
 # ─────────────────────────────────────────────────────────────────────────────
@@ -254,29 +169,25 @@ local_costmap:
       height: 5
       resolution: 0.05
       robot_radius: 0.15
-      plugins: ["static_layer", "inflation_layer"]
+      plugins: ["nvblox_layer", "inflation_layer"]
 
-      static_layer:
-        plugin: "nav2_costmap_2d::StaticLayer"
-        map_topic: /nvblox_node/static_occupancy_grid
-        map_subscribe_transient_local: false
-        subscribe_to_updates: true
+      nvblox_layer:
+        plugin: "nvblox::nav2::NvbloxCostmapLayer"
+        enabled: true
+        nav2_costmap_global_frame: odom
+        nvblox_map_slice_topic: "/nvblox_node/static_map_slice"
+        convert_to_binary_costmap: true
 
       inflation_layer:
         plugin: "nav2_costmap_2d::InflationLayer"
-        cost_scaling_factor: 3.0
-        inflation_radius: 0.4
+        cost_scaling_factor: 10.0
+        inflation_radius: 0.8
 
       always_send_full_costmap: true
 
-# ─────────────────────────────────────────────────────────────────────────────
-#  Global Costmap — static layer from nvblox static_occupancy_grid
-# ─────────────────────────────────────────────────────────────────────────────
 global_costmap:
   global_costmap:
     ros__parameters:
-      # width: 20
-      # height: 20
       rolling_window: false
       update_frequency: 1.0
       publish_frequency: 1.0
@@ -287,18 +198,21 @@ global_costmap:
       robot_radius: 0.15
       resolution: 0.05
       track_unknown_space: true
-      plugins: ["static_layer", "inflation_layer"]
+      plugins: ["nvblox_layer", "inflation_layer"]
 
-      static_layer:
-        plugin: "nav2_costmap_2d::StaticLayer"
-        map_subscribe_transient_local: false
-        subscribe_to_updates: true
-        map_topic: "/nvblox_node/static_occupancy_grid" 
+      nvblox_layer:
+        plugin: "nvblox::nav2::NvbloxCostmapLayer"
+        enabled: true
+        nav2_costmap_global_frame: map
+        # Static mode: use static_map_slice
+        # Human mode:  use combined_map_slice
+        nvblox_map_slice_topic: "/nvblox_node/static_map_slice"
+        convert_to_binary_costmap: true
 
       inflation_layer:
         plugin: "nav2_costmap_2d::InflationLayer"
-        cost_scaling_factor: 3.0
-        inflation_radius: 0.4
+        cost_scaling_factor: 10.0
+        inflation_radius: 0.8
 
       always_send_full_costmap: true
 # ─────────────────────────────────────────────────────────────────────────────
