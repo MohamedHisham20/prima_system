@@ -76,6 +76,7 @@ import math
 
 import rclpy
 from rclpy.node import Node
+from rclpy.qos import qos_profile_sensor_data
 import numpy as np
 
 # ── ROS 2 messages ────────────────────────────────────────────────────────────
@@ -181,12 +182,16 @@ class PhosphenePipelineNode(Node):
             10,
         )
 
-        # OAK-D stereo depth image — drives the main pipeline loop
+        # OAK-D stereo depth image — drives the main pipeline loop.
+        # [QoS Fix]: Depth cameras (like OAK-D) typically publish using a 'Best Effort' QoS policy
+        # for high-bandwidth sensor data. If we subscribe using a 'Reliable' policy (e.g. depth=10),
+        # ROS 2 will consider the QoS incompatible and silently drop all messages.
+        # We use `qos_profile_sensor_data` here to ensure we correctly match the publisher's Best Effort QoS.
         self.create_subscription(
             Image,
             '/oak/stereo/image_raw',
             self._depth_callback,
-            10,
+            qos_profile_sensor_data,
         )
 
         # ── Publishers ────────────────────────────────────────────────────────
