@@ -11,6 +11,5 @@ src/prima_interfaces/prima_interfaces/__pycache__/*
 src/prima_navigation/prima_navigation/__pycache__/*
 src/prima_perception/prima_perception/__pycache__/*
 src/prima_navigation/output_bionic
+src/prima_navigation/prima_trajectories/
 src/prima_navigation/bionic_frames
-
-src/prima_navigation/prima_trajectories/*
