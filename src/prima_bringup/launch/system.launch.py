@@ -178,6 +178,7 @@ def generate_launch_description() -> LaunchDescription:
         arg_use_rosbridge,
         arg_camera_name,
         arg_use_yolo,
+        arg_use_pipeline,
         banner,
         perception_launch,
         navigation_launch,

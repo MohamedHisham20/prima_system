@@ -1,0 +1,14 @@
+{
+	"folders": [
+		{
+			"path": "../../.."
+		},
+		{
+			"path": "../../../../Dawn-Pilot--AfterDawn/Back-End/fast_api"
+		},
+		{
+			"path": "../../../../Dawn-Pilot--AfterDawn/Back-End/Phosphene-Generator"
+		}
+	],
+	"settings": {}
+}
