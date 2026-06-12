@@ -47,15 +47,20 @@ def generate_launch_description() -> LaunchDescription:
         description="Namespace for the OAK-D driver topics.",
     )
     arg_use_yolo = DeclareLaunchArgument(
-    "use_yolo", default_value="true",
-    description="Launch YOLO detector for object detection.",
-)
+        "use_yolo", default_value="true",
+        description="Launch YOLO detector for object detection.",
+    )
+    arg_use_pipeline = DeclareLaunchArgument(
+        "use_pipeline", default_value="true",
+        description="Launch the Phosphene Translator pipeline.",
+    )
 
     # ─── Package shares ─────────────────────────────────────────────────
     bringup_share     = FindPackageShare("prima_bringup")
     perception_share  = FindPackageShare("prima_perception")
     navigation_share  = FindPackageShare("prima_navigation")
-    cv_share = FindPackageShare("prima_cv")
+    cv_share          = FindPackageShare("prima_cv")
+    translator_share  = FindPackageShare("prima_translator")
 
     rviz_config = PathJoinSubstitution([bringup_share, "rviz", "prima.rviz"])
 
@@ -127,7 +132,28 @@ def generate_launch_description() -> LaunchDescription:
     launch_arguments={
         "camera_name": LaunchConfiguration("camera_name"),
     }.items(),
-)
+    )
+
+    # =====================================================================
+    #  6. Phosphene Translator Pipeline (delayed 15 s)
+    # =====================================================================
+    pipeline_launch = TimerAction(
+        period=15.0,
+        actions=[
+            IncludeLaunchDescription(
+                PythonLaunchDescriptionSource(
+                    PathJoinSubstitution(
+                        [translator_share, "launch", "pipeline.launch.py"]
+                    )
+                ),
+                condition=IfCondition(LaunchConfiguration("use_pipeline")),
+            ),
+            LogInfo(
+                condition=IfCondition(LaunchConfiguration("use_pipeline")),
+                msg="[system.launch] ✅ pipeline.launch.py loaded (Phosphene Translator)",
+            ),
+        ],
+    )
 
     # ─── Banner ─────────────────────────────────────────────────────────
     banner = LogInfo(
@@ -141,6 +167,7 @@ def generate_launch_description() -> LaunchDescription:
             "║  Mapping : nvblox (3-D ESDF, feeds Nav2 costmap)       ║\n",
             "║  Nav     : Nav2 (NavFn + DWB)                          ║\n",
             "║  Bridge  : rosbridge_suite (port 9090)                 ║\n",
+            "║  Pipeline: Phosphene Translator (real robot mode)      ║\n",
             "╚══════════════════════════════════════════════════════════╝\n",
         ]
     )
@@ -156,5 +183,6 @@ def generate_launch_description() -> LaunchDescription:
         navigation_launch,
         rviz2_node,
         rosbridge_node,
-        yolo_launch
+        yolo_launch,
+        pipeline_launch,
     ])
