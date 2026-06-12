@@ -86,6 +86,7 @@ def generate_launch_description() -> LaunchDescription:
                     )
                 ),
             ),
+            LogInfo(msg="[system.launch] ✅ navigation.launch.py loaded (includes 20s goal_setter timer)"),
         ],
     )
 
@@ -136,7 +137,8 @@ def generate_launch_description() -> LaunchDescription:
             "║   PRIMA  –  Wearable Navigation System (MVP)           ║\n",
             "╠══════════════════════════════════════════════════════════╣\n",
             "║  Camera  : OAK-D Pro (depthai-ros v3)                  ║\n",
-            "║  SLAM    : RTAB-Map RGB-D (visual odom + mapping)      ║\n",
+            "║  SLAM    : Isaac ROS cuVSLAM (visual-inertial odom)    ║\n",
+            "║  Mapping : nvblox (3-D ESDF, feeds Nav2 costmap)       ║\n",
             "║  Nav     : Nav2 (NavFn + DWB)                          ║\n",
             "║  Bridge  : rosbridge_suite (port 9090)                 ║\n",
             "╚══════════════════════════════════════════════════════════╝\n",

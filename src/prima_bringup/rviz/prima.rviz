@@ -6,7 +6,12 @@ Panels:
       Expanded:
         - /TF1
         - /Camera Feed1
-        - /Global Map1
+        - /YOLO Overlay1
+        - /YOLO Markers1
+        - /Global Map (Nvblox)1
+        - /Nvblox 3D Mesh1
+        - /Nvblox 2D Slice1
+        - /Visual SLAM Odometry1
         - /Global Costmap1
         - /Local Costmap1
         - /Global Path1
@@ -52,27 +57,86 @@ Visualization Manager:
       Normalize Range: true
       Queue Size: 2
 
-    # ── Global Map (2D Occupancy Grid from RTAB-Map) ────────────────────
-    - Class: rviz_default_plugins/Map
+    # ── YOLO Overlay Image ──────────────────────────────────────────────
+    - Class: rviz_default_plugins/Image
       Enabled: true
-      Name: Global Map
+      Name: YOLO Overlay
       Topic:
-        Value: /map
+        Value: /yolo/overlay
         Depth: 5
-        Durability Policy: Transient Local
+        Durability Policy: Volatile
         History Policy: Keep Last
         Reliability Policy: Reliable
-      Alpha: 0.7
-      Color Scheme: map
-      Draw Behind: false
-      Update Topic:
-        Value: /map_updates
+      Max Value: 1.0
+      Median window: 5
+      Min Value: 0.0
+      Normalize Range: true
+      Queue Size: 2
+
+    # ── YOLO 3D Markers ────────────────────────────────────────────────
+    - Class: rviz_default_plugins/MarkerArray
+      Enabled: true
+      Name: YOLO Markers
+      Topic:
+        Value: /yolo/markers
         Depth: 5
         Durability Policy: Volatile
         History Policy: Keep Last
         Reliability Policy: Reliable
 
-    # ── Global Costmap ──────────────────────────────────────────────────
+    # ── Global Map (2D Occupancy Grid from Nvblox) ──────────────────────
+    - Class: rviz_default_plugins/Map
+      Enabled: true
+      Name: Global Map (Nvblox)
+      Topic:
+        Value: /nvblox_node/static_occupancy_grid
+        Depth: 5
+        Durability Policy: Volatile
+        History Policy: Keep Last
+        Reliability Policy: Best Effort
+      Alpha: 0.7
+      Color Scheme: map
+      Draw Behind: false
+
+    # ── Nvblox 2D Slice (What Local Costmap Sees) ───────────────────────
+    - Class: rviz_default_plugins/Map
+      Enabled: false
+      Name: Nvblox 2D Slice
+      Topic:
+        Value: /nvblox_node/static_map_slice
+        Depth: 5
+        Durability Policy: Volatile
+        History Policy: Keep Last
+        Reliability Policy: Reliable
+      Alpha: 0.5
+      Color Scheme: costmap
+      Draw Behind: false
+
+    - Class: nvblox_rviz_plugin/NvbloxMesh
+      Enabled: true 
+      Name: Nvblox 3D Mesh
+      Topic:
+        Value: /nvblox_node/mesh
+        Depth: 5
+        Durability Policy: Volatile
+        History Policy: Keep Last
+        Reliability Policy: Reliable
+    
+    # ── Isaac ROS Visual SLAM Odometry ──────────────────────────────────
+    - Class: rviz_default_plugins/Odometry
+      Enabled: true
+      Name: Visual SLAM Odometry
+      Topic:
+        Value: /visual_slam/tracking/odometry
+        Depth: 5
+        Durability Policy: Volatile
+        History Policy: Keep Last
+        Reliability Policy: Reliable
+      Color: 255; 255; 0
+      Keep: 100
+      Length: 0.3
+
+    # ── Global Costmap (Nav2) ───────────────────────────────────────────
     - Class: rviz_default_plugins/Map
       Enabled: true
       Name: Global Costmap
@@ -86,7 +150,7 @@ Visualization Manager:
       Color Scheme: costmap
       Draw Behind: true
 
-    # ── Local Costmap ───────────────────────────────────────────────────
+    # ── Local Costmap (Nav2) ────────────────────────────────────────────
     - Class: rviz_default_plugins/Map
       Enabled: true
       Name: Local Costmap
@@ -96,11 +160,11 @@ Visualization Manager:
         Durability Policy: Volatile
         History Policy: Keep Last
         Reliability Policy: Reliable
-      Alpha: 0.4
+      Alpha: 0.6
       Color Scheme: costmap
-      Draw Behind: true
+      Draw Behind: false
 
-    # ── Global Path (planned by NavFn) ──────────────────────────────────
+    # ── Global Path (planned by Nav2) ───────────────────────────────────
     - Class: rviz_default_plugins/Path
       Enabled: true
       Name: Global Path
@@ -121,7 +185,7 @@ Visualization Manager:
       Buffer Length: 1
       Alpha: 1.0
 
-    # ── base_link Marker (robot position) ───────────────────────────────
+    # ── base_link Marker (robot/human position) ─────────────────────────
     - Class: rviz_default_plugins/Axes
       Enabled: true
       Name: base_link Marker
@@ -129,7 +193,7 @@ Visualization Manager:
       Length: 0.5
       Radius: 0.05
 
-    # ── Goal Pose (shown as a large arrow) ──────────────────────────────
+    # ── Goal Pose (Navigation Target) ───────────────────────────────────
     - Class: rviz_default_plugins/Pose
       Enabled: true
       Name: Navigation Goal
@@ -148,26 +212,6 @@ Visualization Manager:
       Axes Length: 0.3
       Axes Radius: 0.05
       Shape: Arrow
-
-    # ── Depth Cloud (optional, can be heavy) ────────────────────────────
-    - Class: rviz_default_plugins/PointCloud2
-      Enabled: false
-      Name: Depth Cloud
-      Topic:
-        Value: /oak/rgbd/points
-        Depth: 5
-        Durability Policy: Volatile
-        History Policy: Keep Last
-        Reliability Policy: Reliable
-      Size (Pixels): 2
-      Style: Flat Squares
-      Color Transformer: AxisColor
-      Axis: Z
-      Use Fixed Frame: true
-      Alpha: 1.0
-      Decay Time: 0.0
-      Max Color: 255; 255; 255
-      Min Color: 0; 0; 0
 
   Enabled: true
   Global Options:

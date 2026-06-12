@@ -21,6 +21,6 @@ setup(
     description="OAK-D Pro camera and RTAB-Map SLAM for the PRIMA system.",
     license="Apache-2.0",
     entry_points={
-        "console_scripts": [],
+        "console_scripts": ['system_health_logger = prima_perception.system_health_logger:main',],
     },
 )
