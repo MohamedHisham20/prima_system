@@ -13,6 +13,11 @@ ros2 run prima_cv test_image_pub --ros-args -p source:=/path/to/video.mp4 -p pub
 ros2 topic echo /yolo/detections
 ros2 topic hz /yolo/detections
 
+# DeepSORT tracking (optional — set enable_tracking: true in config/yolo_config.yaml)
+ros2 topic echo /deepsort/tracked_objects
+ros2 param set /yolo_detector enable_tracking true   # enable at runtime
+ros2 param set /yolo_detector enable_tracking false  # disable at runtime
+
 # Terminal 5: View markers in RViz
 # Add MarkerArray display, topic: /yolo/markers
 

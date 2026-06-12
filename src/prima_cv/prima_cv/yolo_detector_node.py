@@ -9,13 +9,19 @@ Subscribes to:
 
 Publishes:
   - /yolo/detections (std_msgs/String JSON)
+  - /deepsort/tracked_objects (std_msgs/String JSON) [optional, enable_tracking]
   - /yolo/markers (visualization_msgs/MarkerArray) [optional]
 """
 
 import json
 import time
 from pathlib import Path
-from typing import List, Optional
+from typing import List, Optional, TYPE_CHECKING
+
+from rcl_interfaces.msg import SetParametersResult
+
+if TYPE_CHECKING:
+    from .tracking.deepsort_wrapper import DeepsortTracker
 
 import cv2
 import numpy as np
@@ -57,6 +63,13 @@ class YoloDetectorNode(Node):
         self.declare_parameter("camera_info_topic", "/oak/rgb/camera_info")
         self.declare_parameter("use_tensorrt", False)
         self.declare_parameter("tensorrt_engine_path", "")
+        self.declare_parameter("enable_tracking", False)
+        self.declare_parameter("tracked_objects_topic", "/deepsort/tracked_objects")
+        self.declare_parameter("track_max_age", 30)
+        self.declare_parameter("track_n_init", 3)
+        self.declare_parameter("track_embedder_gpu", True)
+        self.declare_parameter("track_velocity_smoothing", 0.3)
+        self.declare_parameter("track_draw_on_overlay", True)
 
         self.model_path = self.get_parameter("model_path").value
         self.conf_thresh = self.get_parameter("confidence_threshold").value
@@ -71,6 +84,15 @@ class YoloDetectorNode(Node):
         self.enable_depth = self.get_parameter("enable_depth").value
         self.use_tensorrt = self.get_parameter("use_tensorrt").value
         self.trt_engine_path = self.get_parameter("tensorrt_engine_path").value
+        self.enable_tracking = self.get_parameter("enable_tracking").value
+        self.tracked_objects_topic = self.get_parameter("tracked_objects_topic").value
+        self.track_max_age = int(self.get_parameter("track_max_age").value)
+        self.track_n_init = int(self.get_parameter("track_n_init").value)
+        self.track_embedder_gpu = self.get_parameter("track_embedder_gpu").value
+        self.track_velocity_smoothing = float(
+            self.get_parameter("track_velocity_smoothing").value
+        )
+        self.track_draw_on_overlay = self.get_parameter("track_draw_on_overlay").value
 
         # ── State ───────────────────────────────────────────────────
         self.bridge = CvBridge()
@@ -86,6 +108,8 @@ class YoloDetectorNode(Node):
         self.frame_count = 0
         self.start_time = time.monotonic()
         self.last_nn_latency = 0.0
+        self._tracker: Optional["DeepsortTracker"] = None
+        self._latest_tracks: List[dict] = []
 
         # ── QoS ─────────────────────────────────────────────────────
         # Best effort for camera (matches depthai_ros_driver default)
@@ -102,6 +126,14 @@ class YoloDetectorNode(Node):
 
         # ── Publishers ──────────────────────────────────────────────
         self.det_pub = self.create_publisher(String, "/yolo/detections", qos_reliable)
+        self.tracked_pub = None
+        if self.enable_tracking:
+            self.tracked_pub = self.create_publisher(
+                String, self.tracked_objects_topic, qos_reliable
+            )
+            self.get_logger().info(
+                f"Tracking enabled — publishing to {self.tracked_objects_topic}"
+            )
         if self.publish_markers:
             self.marker_pub = self.create_publisher(
                 MarkerArray, "/yolo/markers", qos_reliable
@@ -144,6 +176,10 @@ class YoloDetectorNode(Node):
 
         # ── Model Loading ───────────────────────────────────────────
         self._load_model()
+        if self.enable_tracking:
+            self._init_tracker()
+
+        self.add_on_set_parameters_callback(self._on_parameters_set)
 
         self.get_logger().info("✅ YOLO detector node initialized")
 
@@ -209,6 +245,60 @@ class YoloDetectorNode(Node):
             f"Target filter: {self.target_classes if self.target_classes[0] else 'ALL'}"
         )
 
+    def _init_tracker(self) -> None:
+        """Lazy-load DeepSORT (pretrained MobileNet embedder)."""
+        from .tracking.deepsort_wrapper import DeepsortTracker
+
+        embedder_gpu = self.track_embedder_gpu
+        if embedder_gpu:
+            try:
+                import torch
+
+                embedder_gpu = torch.cuda.is_available()
+            except Exception:
+                embedder_gpu = False
+
+        self._tracker = DeepsortTracker(
+            logger=self.get_logger(),
+            max_age=self.track_max_age,
+            n_init=self.track_n_init,
+            embedder_gpu=embedder_gpu,
+            velocity_smoothing=self.track_velocity_smoothing,
+        )
+        self.get_logger().info(
+            f"DeepSORT tracker ready (max_age={self.track_max_age}, "
+            f"n_init={self.track_n_init}, embedder_gpu={embedder_gpu})"
+        )
+
+    def _shutdown_tracker(self) -> None:
+        self._tracker = None
+        self._latest_tracks = []
+
+    def _on_parameters_set(self, params):
+        for param in params:
+            if param.name != "enable_tracking":
+                continue
+            want_tracking = bool(param.value)
+            if want_tracking == self.enable_tracking:
+                continue
+            self.enable_tracking = want_tracking
+            if want_tracking:
+                if self.tracked_pub is None:
+                    qos_reliable = QoSProfile(
+                        reliability=ReliabilityPolicy.RELIABLE,
+                        history=HistoryPolicy.KEEP_LAST,
+                        depth=10,
+                    )
+                    self.tracked_pub = self.create_publisher(
+                        String, self.tracked_objects_topic, qos_reliable
+                    )
+                self._init_tracker()
+                self.get_logger().info("DeepSORT tracking enabled at runtime")
+            else:
+                self._shutdown_tracker()
+                self.get_logger().info("DeepSORT tracking disabled at runtime")
+        return SetParametersResult(successful=True)
+
     # ═══════════════════════════════════════════════════════════════
     #  CALLBACKS
     # ═══════════════════════════════════════════════════════════════
@@ -268,6 +358,25 @@ class YoloDetectorNode(Node):
         json_msg.data = json.dumps(payload, default=str)
         self.det_pub.publish(json_msg)
 
+        if self.enable_tracking and self._tracker is not None:
+            self._latest_tracks = self._tracker.update(
+                cv_image, detections, timestamp
+            )
+            if self.tracked_pub is not None:
+                self.get_logger().info(
+                    f"Tracks: {self._latest_tracks[:1]}"
+                )
+                track_payload = {
+                    "timestamp": timestamp,
+                    "frame_id": self.frame_id,
+                    "image_width": cv_image.shape[1],
+                    "image_height": cv_image.shape[0],
+                    "tracks": self._latest_tracks,
+                }
+                tracked_msg = String()
+                tracked_msg.data = json.dumps(track_payload, default=str)
+                self.tracked_pub.publish(tracked_msg)
+
         # Publish markers for RViz
         if self.publish_markers:
             markers = self._create_markers(detections, msg.header)
@@ -275,7 +384,11 @@ class YoloDetectorNode(Node):
 
         # Publish visual overlay image
         if self.publish_overlay:
-            overlay_image = self._draw_overlay(cv_image, detections)
+            overlay_image = self._draw_overlay(
+                cv_image,
+                detections,
+                tracks=self._latest_tracks if self.enable_tracking else None,
+            )
             overlay_msg = self.bridge.cv2_to_imgmsg(overlay_image, encoding="bgr8")
             overlay_msg.header = msg.header
             self.overlay_pub.publish(overlay_msg)
@@ -294,12 +407,17 @@ class YoloDetectorNode(Node):
             nn_latency = self.last_nn_latency
             nn_fps = 1000.0 / nn_latency if nn_latency > 0 else 0.0
 
+            track_info = (
+                f" | Tracks: {len(self._latest_tracks)}"
+                if self.enable_tracking
+                else ""
+            )
             self.get_logger().info(
                 f"PIPELINE FPS: {pipeline_fps:.1f} | "
                 f"PIPELINE Latency: {pipeline_latency:.1f} ms | "
                 f"YOLO Latency: {nn_latency:.1f} ms | "
                 f"YOLO FPS: {nn_fps:.1f} | "
-                f"Detections: {len(detections)}"
+                f"Detections: {len(detections)}{track_info}"
             )
 
     # ═══════════════════════════════════════════════════════════════
@@ -365,9 +483,54 @@ class YoloDetectorNode(Node):
     #  VISUALIZATION
     # ═══════════════════════════════════════════════════════════════
 
-    def _draw_overlay(self, image: np.ndarray, detections: List[dict]) -> np.ndarray:
+    def _draw_overlay(
+        self,
+        image: np.ndarray,
+        detections: List[dict],
+        tracks: Optional[List[dict]] = None,
+    ) -> np.ndarray:
         """Draw bounding boxes and labels onto the image."""
         overlay = image.copy()
+        if tracks and self.track_draw_on_overlay:
+            for trk in tracks:
+                x1, y1, x2, y2 = trk["bbox"]
+                label = trk["label"]
+                track_id = trk["track_id"]
+                color_float = self._get_class_color(label)
+                color = (
+                    int(color_float[2] * 255),
+                    int(color_float[1] * 255),
+                    int(color_float[0] * 255),
+                )
+                cv2.rectangle(overlay, (x1, y1), (x2, y2), color, 2)
+                text = f"ID:{track_id} {label}"
+                depth = trk.get("depth_m")
+                if depth is not None:
+                    text += f" {depth:.1f}m"
+                speed = trk.get("speed_m_s")
+                if speed is not None:
+                    text += f" {speed:.1f}m/s"
+                (text_width, text_height), _ = cv2.getTextSize(
+                    text, cv2.FONT_HERSHEY_SIMPLEX, 0.5, 1
+                )
+                cv2.rectangle(
+                    overlay,
+                    (x1, y1 - text_height - 5),
+                    (x1 + text_width, y1),
+                    color,
+                    -1,
+                )
+                cv2.putText(
+                    overlay,
+                    text,
+                    (x1, y1 - 5),
+                    cv2.FONT_HERSHEY_SIMPLEX,
+                    0.5,
+                    (255, 255, 255),
+                    1,
+                )
+            return overlay
+
         for det in detections:
             x1, y1, x2, y2 = det["bbox"]
             label = det["label"]
@@ -446,7 +609,8 @@ class YoloDetectorNode(Node):
                 marker.pose.position = Point(x=2.0, y=0.0, z=0.5)
 
             # Size based on class heuristic (or default)
-            size = self._estimate_object_size(det["label"])
+            # size = self._estimate_object_size(det["label"])
+            size = self._estimate_bbox_size_from_depth(det)
             marker.scale = Vector3(x=size[0], y=size[1], z=size[2])
 
             # Color based on class
@@ -494,16 +658,54 @@ class YoloDetectorNode(Node):
     def _estimate_object_size(self, label: str) -> tuple:
         """Rough size estimates for common obstacle classes (meters)."""
         sizes = {
-            "person": (0.5, 0.3, 1.7),
-            "chair": (0.4, 0.4, 0.9),
-            "table": (0.8, 0.6, 0.7),
-            "door": (0.9, 0.1, 2.0),
-            "stairs": (1.0, 0.3, 0.2),
-            "car": (2.0, 1.0, 1.5),
-            "bicycle": (1.5, 0.5, 1.0),
-            "motorcycle": (1.8, 0.7, 1.2),
-        }
+        "person": (0.55, 0.35, 1.70),
+        "bicycle": (0.60, 1.70, 1.10),
+        "car": (1.80, 4.50, 1.50),    
+        "motorcycle": (0.80, 2.10, 1.20),      
+        "bus": (2.50, 12.00, 3.20),            
+        "train": (3.00, 20.00, 4.00),          
+        "truck": (2.50, 8.00, 3.00),           
+        "traffic light": (0.40, 0.40, 3.50),   
+        "fire hydrant": (0.45, 0.45, 0.90),    
+        "stop sign": (0.75, 0.05, 0.75),       
+        "bench": (1.50, 0.60, 0.90),           
+    }
         return sizes.get(label, (0.5, 0.5, 0.5))
+
+    def _estimate_bbox_size_from_depth(self, det: dict) -> tuple:
+        depth = det.get("depth_m")
+        bbox = det.get("bbox")
+        info = self.latest_camera_info
+
+        if depth is None or bbox is None or info is None:
+            self.get_logger().warn(
+                f"Cannot estimate bbox size: "
+                f"depth={depth is None}, "
+                f"bbox={bbox is None}, "
+                f"camera_info={info is None}"
+            )
+            # return self._estimate_object_size(det["label"])
+            # return self._estimate_bbox_size_from_depth(det)
+            return self._estimate_object_size(det.get("label", "unknown"))
+            # return None
+
+        x1, y1, x2, y2 = bbox
+        bbox_w_px = max(1, x2 - x1)
+        bbox_h_px = max(1, y2 - y1)
+
+        K = np.array(info["K"]).reshape(3, 3)
+        fx = K[0, 0]
+        fy = K[1, 1]
+
+        width_m = bbox_w_px * depth / fx
+        height_m = bbox_h_px * depth / fy
+
+        # Depth thickness cannot be inferred from a 2D bbox reliably.
+        # Use a small heuristic thickness.
+        thickness_m = max(0.15, min(0.8, width_m * 0.4))
+
+        return (width_m, thickness_m, height_m)
+
 
     def _get_class_color(self, label: str) -> tuple:
         """Distinct colors for visualization."""
