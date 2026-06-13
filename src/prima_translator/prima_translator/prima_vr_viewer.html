@@ -526,7 +526,7 @@
 
     // ── Build MJPEG stream URL ────────────────────────────────────────
     function getStreamUrl() {
-      return `http://${config.host}:${config.port}/stream?topic=${encodeURIComponent(config.topic)}`;
+      return `http://${config.host}:${config.port}/stream?topic=${config.topic}`;
     }
 
     // ── Create / update the stream <img> in the active eye ────────────
