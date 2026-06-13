@@ -285,7 +285,7 @@
 
     <div class="field-group">
       <label for="input-host">Host IP (web_video_server)</label>
-      <input id="input-host" type="text" value="192.168.42.129" placeholder="e.g. 192.168.42.129" />
+      <input id="input-host" type="text" value="localhost" placeholder="e.g. localhost or 192.168.x.x" />
     </div>
 
     <div class="field-group">
@@ -409,7 +409,7 @@
   <script>
     // ── State ──────────────────────────────────────────────────────────
     let config = {
-      host: '192.168.42.129',
+      host: 'localhost',
       port: 8080,
       topic: '/phosphene/web_stream',
       fovDeg: 17,
