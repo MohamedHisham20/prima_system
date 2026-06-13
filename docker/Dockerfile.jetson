@@ -90,44 +90,55 @@ ENV CUDA_HOME=/usr/local/cuda
 ENV LD_LIBRARY_PATH=${CUDA_HOME}/lib64:${LD_LIBRARY_PATH}
 
 
-# ── 5. Build TEB Local Planner from source (Underlay Workspace) ──────────────
-# We build TEB in an isolated /teb_ws so it doesn't get erased by the 
-# host's /ros2_ws/src volume mount.
+# # ── 5. Build TEB Local Planner from source (Underlay Workspace) ──────────────
+# # We build TEB in an isolated /teb_ws so it doesn't get erased by the 
+# # host's /ros2_ws/src volume mount.
 
-RUN mkdir -p /teb_ws/src && \
-    cd /teb_ws/src && \
-    git clone --branch humble-devel https://github.com/rst-tu-dortmund/teb_local_planner.git && \
-    git clone --branch humble https://github.com/rst-tu-dortmund/costmap_converter.git
+# RUN mkdir -p /teb_ws/src && \
+#     cd /teb_ws/src && \
+#     git clone --branch humble-devel https://github.com/rst-tu-dortmund/teb_local_planner.git && \
+#     git clone --branch humble https://github.com/rst-tu-dortmund/costmap_converter.git
 
-# Install TEB dependencies using rosdep
-RUN apt-get update && \
-    rosdep update && \
-    rosdep install --from-paths /teb_ws/src --ignore-src -y -r && \
-    rm -rf /var/lib/apt/lists/*
+# # Install TEB dependencies using rosdep
+# RUN apt-get update && \
+#     rosdep update && \
+#     rosdep install --from-paths /teb_ws/src --ignore-src -y -r && \
+#     rm -rf /var/lib/apt/lists/*
 
-# Build the TEB underlay workspace
-RUN cd /teb_ws && \
-    . /opt/ros/humble/setup.sh && \
-    colcon build --symlink-install
+# # Build the TEB underlay workspace
+# RUN cd /teb_ws && \
+#     . /opt/ros/humble/setup.sh && \
+#     colcon build --symlink-install
 
-# ── 6. Python packages — YOLO + GPU-accelerated PyTorch ──────────────────────
-RUN python3 -m pip install --upgrade pip && \
-    python3 -m pip uninstall -y torch torchvision torchaudio || true && \
-    python3 -m pip install --no-cache-dir "numpy<2.0.0" && \
-    python3 -m pip install --no-cache-dir \
-    "https://github.com/ultralytics/assets/releases/download/v0.0.0/torch-2.5.0a0+872d972e41.nv24.08-cp310-cp310-linux_aarch64.whl" && \
-    python3 -m pip install --no-cache-dir --no-deps \
-    "https://github.com/ultralytics/assets/releases/download/v0.0.0/torchvision-0.20.0a0+afc54f7-cp310-cp310-linux_aarch64.whl" && \
+# ── 6. Python packages ────────────────────────────────────────────────────────
+#
+# torch 2.5.0a0+872d972e41.nv24.8 is pre-installed by the Isaac ROS base image.
+# Do NOT uninstall/reinstall it — that wastes 807 MB on every cache miss.
+#
+# Layer A: torchvision (Jetson-optimised wheel, pinned — rarely changes)
+RUN python3 -m pip install --no-cache-dir --no-deps \
+    "https://github.com/ultralytics/assets/releases/download/v0.0.0/torchvision-0.20.0a0+afc54f7-cp310-cp310-linux_aarch64.whl"
+
+# Layer B: YOLO + tracking (occasionally updated, independent of torch)
+RUN python3 -m pip install --no-cache-dir "numpy<2.0.0" && \
     python3 -m pip install --no-cache-dir --no-deps ultralytics && \
-    python3 -m pip install --no-cache-dir --no-deps deep-sort-realtime && \
-    python3 -m pip install --no-cache-dir pulse2percept
+    python3 -m pip install --no-cache-dir --no-deps deep-sort-realtime
+
+# Layer C: pulse2percept (bionic-vision — pinned, rarely changes)
+# Cython must be pinned to <3.0:
+#   - pulse2percept 0.8.0 sdist ships pre-generated .c files but NOT the .pyx sources
+#   - Cython 0.29.x: cythonize() on a missing pattern prints a warning and falls
+#     back to the pre-existing .c file  → builds fine
+#   - Cython 3.x:  cythonize() raises ValueError on missing .pyx  → crashes
+# setuptools needed for pkg_resources; --no-build-isolation uses system packages.
+RUN python3 -m pip install --no-cache-dir "setuptools" "cython>=0.28,<3.0" && \
+    python3 -m pip install --no-cache-dir --no-build-isolation "git+https://github.com/pulse2percept/pulse2percept.git@v0.8.0"
 
 # ── 7. Workspace setup & Sourcing Chain ──────────────────────────────────────
 WORKDIR /ros2_ws
 
 # We must source the environments in a specific order (Chain: ROS -> TEB -> PRIMA)
 RUN echo "source /opt/ros/humble/setup.bash" >> /root/.bashrc && \
-    echo "source /teb_ws/install/setup.bash" >> /root/.bashrc && \
     echo "if [ -f /ros2_ws/install/setup.bash ]; then" >> /root/.bashrc && \
     echo "  source /ros2_ws/install/setup.bash" >> /root/.bashrc && \
     echo "fi" >> /root/.bashrc && \

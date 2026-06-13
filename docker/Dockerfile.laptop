@@ -73,7 +73,8 @@ RUN mkdir -p /etc/udev/rules.d/ && \
 #    --no-binary opencv-python  skips recompiling OpenCV (already installed
 #                               via apt python3-opencv above)
 
-RUN pip3 install --no-cache-dir pulse2percept
+RUN pip3 install --no-cache-dir "setuptools" "cython>=0.28,<3.0" && \
+    pip3 install --no-cache-dir --no-build-isolation "git+https://github.com/pulse2percept/pulse2percept.git@v0.8.0"
 
 # ── 6. Workspace setup ────────────────────────────────────────────────────────
 WORKDIR /ros2_ws

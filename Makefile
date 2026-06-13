@@ -3,8 +3,13 @@
 # Run from the root of the prima_system repository
 # =====================================================================
 
-# Point to the compose file inside the docker folder
-COMPOSE := docker compose -f docker/docker-compose.yml
+# Point to the compose file inside the docker folder.
+# If docker-compose.override.yml exists (Jetson only — gitignored), merge it in.
+# NOTE: explicit -f flags disable Docker Compose's automatic override merging,
+#       so we must include the override file manually when present.
+OVERRIDE_FILE := docker/docker-compose.override.yml
+COMPOSE_BASE  := docker compose -f docker/docker-compose.yml
+COMPOSE       := $(COMPOSE_BASE) $(if $(wildcard $(OVERRIDE_FILE)),-f $(OVERRIDE_FILE))
 
 .PHONY: build rebuild up up-clean down restart logs status shell shell-ros compile compile-cv clean launch-nav launch-slam start-slam rviz topics check-slam check-isaac
 
