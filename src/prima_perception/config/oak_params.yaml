@@ -13,8 +13,8 @@
       i_update_ros_base_time_on_ros_msg: true #make camera timestamps based on the ROS time when the driver node receives the frame, not the camera's internal timestamp.
                                               #this is crucial for SLAM: all timestamps are in the ROS time domain and always move forward monotonically.
 
-      i_enable_ir: true
-      i_ir_projector_power: 800 #Power level of the IR projector in milliwatts, on a scale of 0–1200mW.
+      i_enable_ir: false
+      # i_ir_projector_power: 800 #Power level of the IR projector in milliwatts, on a scale of 0–1200mW.
 
     rgb:
       i_synced: true #ensure camera sync of rgb with deoth and mono streams, even if it means dropping some frames to maintain sync
