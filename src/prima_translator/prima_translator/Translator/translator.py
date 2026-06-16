@@ -1,4 +1,4 @@
-﻿import json
+import json
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -57,9 +57,8 @@ class SceneTranslator:
             return json.load(f)
 
     def translate(
-        self,
         detections: List[Dict[str, Any]],
-        depth_numpy: np.ndarray,
+        depth_numpy: Optional[np.ndarray] = None,
         centerline: Optional[List[List[int]]] = None,
         image_size: Optional[Tuple[int, int]] = None,
         t_min: Optional[float] = None,
@@ -70,8 +69,12 @@ class SceneTranslator:
         fov_ratio: Tuple[float, float] = (1.0, 1.0),
     ) -> Dict[str, Any]:
         """Enrich detections and produce the final object list for painting."""
-        depth_plane = self.depth_analyzer._to_depth_plane(depth_numpy)
-        source_h, source_w = depth_plane.shape[:2]
+        if depth_numpy is not None:
+            depth_plane = self.depth_analyzer._to_depth_plane(depth_numpy)
+            source_h, source_w = depth_plane.shape[:2]
+        else:
+            depth_plane = None
+            source_w, source_h = (int(image_size[0]), int(image_size[1])) if image_size else (640, 400)
 
         if image_size:
             source_w, source_h = int(image_size[0]), int(image_size[1])
@@ -95,8 +98,20 @@ class SceneTranslator:
             class_name = str(detection.get("class", "unknown"))
             confidence = float(detection.get("confidence", 0.5))
 
-            depth_pixel = self.depth_analyzer._median_depth_in_bbox(depth_plane, bbox)
-            proximity = float(np.clip(depth_pixel / 255.0, 0.0, 1.0))
+            depth_m = detection.get("depth_m")
+            if depth_m is not None:
+                # Direct scaling from YOLO depth (meters)
+                # 0m -> proximity 1.0, 5m -> proximity 0.0
+                proximity = float(np.clip(1.0 - (depth_m / 5.0), 0.0, 1.0))
+                depth_pixel = depth_m * 1000.0
+            elif depth_plane is not None:
+                # Legacy handling
+                depth_pixel = self.depth_analyzer._median_depth_in_bbox(depth_plane, bbox)
+                proximity = float(np.clip(depth_pixel / 255.0, 0.0, 1.0))
+            else:
+                depth_pixel = 2000.0
+                proximity = 0.5
+
             class_weight = float(self.scene_selector.semantic_priority.get(class_name.lower(), 1.0))
 
             x, y, bw, bh = [int(v) for v in bbox]

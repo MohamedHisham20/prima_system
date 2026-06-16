@@ -21,8 +21,8 @@ class AfterDawnVisualizer(Node):
         # TF Listener
         self.tf_buffer = Buffer()
         self.tf_listener = TransformListener(self.tf_buffer, self)
-
         # Publisher: Horizontal pixel coordinate on /bionic_frame
+    # self.frame_pub = self.create_publisher(Image, '/bionic_frame', 10)
         self.frame_pub = self.create_publisher(Int32, '/bionic_frame', 10)
 
         # Subscribers
@@ -95,13 +95,22 @@ class AfterDawnVisualizer(Node):
 
         if nz > 0:
             fu_raw = center_u + (nx / (nz + 0.01)) * focal_length
+            # fv_raw = center_v + (0.3  / (nz + 0.01)) * focal_length
             fu = max(1, min(W - 2, int(fu_raw)))
+            # fv = max(1, min(H - 2, int(fv_raw)))
+            # ball_size = max(3, int(8.0 / (nz + 0.1)))
 
             self.get_logger().debug(
                 f'[step 4] projection fu_raw={fu_raw:.1f}→fu={fu}  '
+                # f'fv_raw={fv_raw:.1f}→fv={fv}  ball_r={ball_size}px  '
                 f'direction=FRONT'
             )
-            val = fu
+
+            # Filled circle
+            # cv2.circle(canvas, (fu, fv), ball_size, 255, -1)
+            # Vertical line through circle center (full canvas height)
+            # cv2.line(canvas, (fu, 0), (fu, H - 1), 180, 1)
+
         else:
             # Waypoint is behind
             self.get_logger().debug(

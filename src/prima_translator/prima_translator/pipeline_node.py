@@ -188,12 +188,12 @@ class PhosphenePipelineNode(Node):
         # for high-bandwidth sensor data. If we subscribe using a 'Reliable' policy (e.g. depth=10),
         # ROS 2 will consider the QoS incompatible and silently drop all messages.
         # We use `qos_profile_sensor_data` here to ensure we correctly match the publisher's Best Effort QoS.
-        self.create_subscription(
-            Image,
-            '/oak/stereo/image_raw',
-            self._depth_callback,
-            qos_profile_sensor_data,
-        )
+        # self.create_subscription(
+        #     Image,
+        #     '/oak/stereo/image_raw',
+        #     self._depth_callback,
+        #     qos_profile_sensor_data,
+        # )
 
         # Bionic frame projection (horizontal pixel coordinate)
         self.create_subscription(
@@ -275,14 +275,79 @@ class PhosphenePipelineNode(Node):
             if w <= 0 or h <= 0:
                 continue
 
+            # Extract depth_m if available from YOLO JSON
+            depth_m = raw.get("depth_m")
+            if depth_m is not None:
+                depth_m = float(depth_m)
+
             formatted.append({
                 "class":      label,
                 "confidence": float(raw.get("confidence", 0.0)),
                 # Convert XYXY → [x, y, w, h] (top-left + size)
                 "bbox":       [int(x1), int(y1), int(w), int(h)],
+                "depth_m":    depth_m,
             })
 
         self.latest_detections = formatted
+
+        # Trigger pipeline execution directly from YOLO detections
+        self._execute_pipeline()
+
+    def _execute_pipeline(self) -> None:
+        """
+        Execute the Phosphene Pipeline using the latest cached data.
+        """
+        try:
+            image_size = self.latest_image_wh
+
+            # Re-read painter params every frame so `ros2 param set` takes effect.
+            self.painter.flashing     = bool(self.get_parameter('painter.flashing').value)
+            self.painter.flash_period = max(2, int(self.get_parameter('painter.flash_period').value))
+            self.painter.padding      = bool(self.get_parameter('painter.padding').value)
+
+            # 3. Layer 4: SceneTranslator
+            translation_result = self.translator.translate(
+                detections  = self.latest_detections,
+                depth_numpy = None,  # Relying on YOLO depth_m
+                centerline  = self.latest_centerline,
+                image_size  = image_size,
+            )
+
+            # 4. Layer 5: Painter → grayscale canvas (128, 128) uint8
+            freepath_ball = translation_result.get('freepath_ball')
+
+            # Override horizontal position with bionic projection if valid
+            if self.latest_bionic_x >= 0:
+                if freepath_ball:
+                    freepath_ball["center"][0] = self.latest_bionic_x
+                else:
+                    freepath_ball = {
+                        "center": [self.latest_bionic_x, 120],
+                        "radius": 8
+                    }
+
+            canvas = self.painter.paint(
+                selected_objects = translation_result['selected_objects'],
+                freepath_ball    = freepath_ball,
+            )
+
+            # Generate a common timestamp for the published messages
+            now_msg = self.get_clock().now().to_msg()
+            header = rclpy.msg.Header()
+            header.stamp = now_msg
+            header.frame_id = "oak_rgb_camera_optical_frame"
+
+            # 5. Publish raw geometric canvas
+            self._publish_mono8(canvas, header, self.canvas_pub)
+
+            # 6. pulse2percept simulation (spatial-only, no temporal model)
+            phosphene = self._run_p2p(canvas)
+
+            # 7. Publish simulated phosphene percept
+            self._publish_mono8(phosphene, header, self.phosphene_pub)
+
+        except Exception as exc:
+            self.get_logger().error(f"Pipeline error: {exc}", throttle_duration_sec=2.0)
 
     def _freepath_callback(self, msg: Path) -> None:
         """
@@ -352,80 +417,7 @@ class PhosphenePipelineNode(Node):
 
         self.latest_centerline = pixel_path
 
-    def _depth_callback(self, msg: Image) -> None:
-        """
-        Main pipeline – triggered by every OAK-D stereo depth frame.
 
-        Steps:
-            1. Decode depth image  → numpy (H, W)
-            2. Update image_size from the actual depth frame dimensions
-               (depth and RGB may have different resolutions; YOLO detections
-                are in RGB space but the image_size passed to the Translator
-                is the YOLO source size so bboxes scale correctly).
-            3. SceneTranslator     → enriched & filtered object list
-            4. Painter             → 128×128 uint8 geometric canvas
-            5. Publish canvas      → /phosphene/canvas
-            6. pulse2percept sim   → phosphene frame
-            7. Publish percept     → /phosphene/percept
-        """
-        try:
-            # 1. ROS Image → numpy depth array (H, W), preserve encoding
-            depth_numpy = self.bridge.imgmsg_to_cv2(
-                msg, desired_encoding='passthrough'
-            )
-
-            # 2. Pass YOLO image size (not depth image size) so the Mapper
-            #    scales YOLO bboxes correctly.  The depth image dimensions are
-            #    used only as a fallback when no YOLO data has arrived yet.
-            image_size = self.latest_image_wh   # (W, H) from /yolo/detections
-
-            # Re-read painter params every frame so `ros2 param set` takes effect.
-            self.painter.flashing     = bool(self.get_parameter('painter.flashing').value)
-            self.painter.flash_period = max(2, int(self.get_parameter('painter.flash_period').value))
-            self.painter.padding      = bool(self.get_parameter('painter.padding').value)
-
-            # 3. Layer 4: SceneTranslator
-            translation_result = self.translator.translate(
-                detections  = self.latest_detections,
-                depth_numpy = depth_numpy,
-                centerline  = self.latest_centerline,
-                image_size  = image_size,
-            )
-
-            # 4. Layer 5: Painter → grayscale canvas (128, 128) uint8
-            freepath_ball = translation_result.get('freepath_ball')
-
-            # Override horizontal position with bionic projection if valid
-            if self.latest_bionic_x >= 0:
-                if freepath_ball:
-                    freepath_ball["center"][0] = self.latest_bionic_x
-                else:
-                    # If we have a bionic projection but no path from Nav2,
-                    # create a default ball at the bottom of the canvas
-                    freepath_ball = {
-                        "center": [self.latest_bionic_x, 120],
-                        "radius": 8
-                    }
-
-            canvas = self.painter.paint(
-                selected_objects = translation_result['selected_objects'],
-                freepath_ball    = freepath_ball,
-            )
-
-            # 5. Publish raw geometric canvas
-            self._publish_mono8(canvas, msg, self.canvas_pub)
-
-            # 6. pulse2percept simulation (spatial-only, no temporal model)
-            phosphene = self._run_p2p(canvas)
-
-            # 7. Publish simulated phosphene percept
-            self._publish_mono8(phosphene, msg, self.phosphene_pub)
-
-        except Exception as exc:
-            self.get_logger().error(
-                f"Pipeline error: {exc}",
-                throttle_duration_sec=2.0,
-            )
 
     # ── pulse2percept simulation ───────────────────────────────────────────────
 
@@ -461,12 +453,12 @@ class PhosphenePipelineNode(Node):
     def _publish_mono8(
         self,
         image: np.ndarray,
-        ref_msg: Image,
+        header,
         publisher,
     ) -> None:
         """Publish a 2-D uint8 numpy array as a mono8 ROS Image."""
         out_msg = self.bridge.cv2_to_imgmsg(image, encoding='mono8')
-        out_msg.header = ref_msg.header   # keep timestamps synchronised
+        out_msg.header = header   # keep timestamps synchronised
         publisher.publish(out_msg)
 
 
