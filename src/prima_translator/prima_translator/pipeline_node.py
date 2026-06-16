@@ -81,7 +81,7 @@ import numpy as np
 
 # ── ROS 2 messages ────────────────────────────────────────────────────────────
 from sensor_msgs.msg import Image
-from std_msgs.msg import String
+from std_msgs.msg import String, Int32
 from nav_msgs.msg import Path
 from cv_bridge import CvBridge
 
@@ -163,6 +163,7 @@ class PhosphenePipelineNode(Node):
         self.latest_centerline: list = []       # list[[px_x, px_y]] in image space
         self.latest_image_wh:   tuple = (640, 400)  # YOLO source image size
                                                     # (updated from JSON payload)
+        self.latest_bionic_x: int = -1          # Horizontal coordinate from /bionic_frame
 
         # ── Subscribers ───────────────────────────────────────────────────────
 
@@ -194,6 +195,14 @@ class PhosphenePipelineNode(Node):
             qos_profile_sensor_data,
         )
 
+        # Bionic frame projection (horizontal pixel coordinate)
+        self.create_subscription(
+            Int32,
+            '/bionic_frame',
+            self._bionic_frame_callback,
+            10,
+        )
+
         # ── Publishers ────────────────────────────────────────────────────────
         self.canvas_pub = self.create_publisher(
             Image, '/phosphene/canvas', 10
@@ -209,6 +218,10 @@ class PhosphenePipelineNode(Node):
         )
 
     # ── Subscriber callbacks ───────────────────────────────────────────────────
+
+    def _bionic_frame_callback(self, msg: Int32) -> None:
+        """Cache the latest horizontal projection coordinate."""
+        self.latest_bionic_x = msg.data
 
     def _detections_callback(self, msg: String) -> None:
         """
@@ -380,9 +393,23 @@ class PhosphenePipelineNode(Node):
             )
 
             # 4. Layer 5: Painter → grayscale canvas (128, 128) uint8
+            freepath_ball = translation_result.get('freepath_ball')
+
+            # Override horizontal position with bionic projection if valid
+            if self.latest_bionic_x >= 0:
+                if freepath_ball:
+                    freepath_ball["center"][0] = self.latest_bionic_x
+                else:
+                    # If we have a bionic projection but no path from Nav2,
+                    # create a default ball at the bottom of the canvas
+                    freepath_ball = {
+                        "center": [self.latest_bionic_x, 120],
+                        "radius": 8
+                    }
+
             canvas = self.painter.paint(
                 selected_objects = translation_result['selected_objects'],
-                freepath_ball    = translation_result.get('freepath_ball'),
+                freepath_ball    = freepath_ball,
             )
 
             # 5. Publish raw geometric canvas
