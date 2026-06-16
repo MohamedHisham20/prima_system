@@ -51,6 +51,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     ros-humble-tf2-geometry-msgs \
     ros-humble-tf2-tools \
     ros-humble-rviz2 \
+    ros-humble-web-video-server \
     && rm -rf /var/lib/apt/lists/*
 
 # ── 3. DepthAI ROS v3 (Luxonis official apt package) ─────────────────────────
@@ -118,6 +119,9 @@ RUN python3 -m pip install --upgrade pip && \
     "https://github.com/ultralytics/assets/releases/download/v0.0.0/torchvision-0.20.0a0+afc54f7-cp310-cp310-linux_aarch64.whl" && \
     python3 -m pip install --no-cache-dir --no-deps ultralytics && \
     python3 -m pip install --no-cache-dir --no-deps deep-sort-realtime
+
+RUN python3 -m pip install --no-cache-dir "setuptools" "cython>=0.28,<3.0" && \
+    python3 -m pip install --no-cache-dir --no-build-isolation "git+https://github.com/pulse2percept/pulse2percept.git@v0.8.0"
 
 # ── 7. Workspace setup & Sourcing Chain ──────────────────────────────────────
 WORKDIR /ros2_ws

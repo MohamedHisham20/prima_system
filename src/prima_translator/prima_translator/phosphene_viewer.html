@@ -1,0 +1,236 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>PRIMA — Phosphene Live View</title>
+  <script src="https://cdn.jsdelivr.net/npm/roslib@1/build/roslib.min.js"></script>
+  <style>
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    body {
+      background: #0a0a0f;
+      color: #e0e0e0;
+      font-family: 'Segoe UI', system-ui, sans-serif;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      min-height: 100vh;
+      gap: 24px;
+    }
+
+    h1 {
+      font-size: 1.4rem;
+      font-weight: 600;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: #9be0ff;
+    }
+
+    #status {
+      font-size: 0.85rem;
+      padding: 6px 16px;
+      border-radius: 20px;
+      background: #1c1c2e;
+      border: 1px solid #333;
+      transition: color 0.3s, border-color 0.3s;
+    }
+
+    #status.connected {
+      color: #4ade80;
+      border-color: #4ade80;
+    }
+
+    #status.connecting {
+      color: #facc15;
+      border-color: #facc15;
+    }
+
+    #status.error {
+      color: #f87171;
+      border-color: #f87171;
+    }
+
+    #canvas-wrap {
+      position: relative;
+      border: 2px solid #2a2a4a;
+      border-radius: 12px;
+      overflow: hidden;
+      box-shadow: 0 0 40px rgba(100, 160, 255, 0.15);
+    }
+
+    canvas {
+      display: block;
+      image-rendering: pixelated;
+      /* keep phosphene blobs sharp */
+      width: 512px;
+      height: 512px;
+    }
+
+    #overlay {
+      position: absolute;
+      inset: 0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background: rgba(10, 10, 20, 0.75);
+      font-size: 0.9rem;
+      color: #888;
+      transition: opacity 0.4s;
+    }
+
+    #overlay.hidden {
+      opacity: 0;
+      pointer-events: none;
+    }
+
+    #stats {
+      font-size: 0.78rem;
+      color: #666;
+      font-variant-numeric: tabular-nums;
+    }
+
+    #url-row {
+      display: flex;
+      gap: 8px;
+      align-items: center;
+    }
+
+    #url-input {
+      background: #111;
+      border: 1px solid #333;
+      border-radius: 6px;
+      color: #ccc;
+      padding: 6px 12px;
+      font-size: 0.85rem;
+      width: 300px;
+    }
+
+    button {
+      background: #1e3a5f;
+      color: #9be0ff;
+      border: 1px solid #2a5080;
+      border-radius: 6px;
+      padding: 6px 14px;
+      cursor: pointer;
+      font-size: 0.85rem;
+      transition: background 0.2s;
+    }
+
+    button:hover {
+      background: #27507a;
+    }
+  </style>
+</head>
+
+<body>
+
+  <h1>🧠 PRIMA — Phosphene Live View</h1>
+
+  <div id="url-row">
+    <input id="url-input" type="text" value="ws://localhost:9090" />
+    <button onclick="connect()">Connect</button>
+  </div>
+
+  <div id="status" class="connecting">⏳ Not connected</div>
+
+  <div id="canvas-wrap">
+    <canvas id="canvas" width="128" height="128"></canvas>
+    <div id="overlay">Waiting for frames…</div>
+  </div>
+
+  <div id="stats">— fps, — ms/frame</div>
+
+  <script>
+    let ros = null;
+    let sub = null;
+    let lastFrameTime = null;
+    let frameCount = 0;
+    let fpsTs = performance.now();
+
+    const canvas = document.getElementById('canvas');
+    const ctx = canvas.getContext('2d');
+    const status = document.getElementById('status');
+    const overlay = document.getElementById('overlay');
+    const stats = document.getElementById('stats');
+
+    function setStatus(cls, text) {
+      status.className = cls;
+      status.textContent = text;
+    }
+
+    function connect() {
+      const url = document.getElementById('url-input').value.trim();
+      if (ros) { ros.close(); ros = null; }
+
+      setStatus('connecting', '⏳ Connecting to ' + url + '…');
+
+      ros = new ROSLIB.Ros({ url });
+
+      ros.on('connection', () => {
+        setStatus('connected', '✅ Connected to rosbridge');
+        subscribeToStream();
+      });
+
+      ros.on('error', (e) => {
+        setStatus('error', '❌ Error: ' + (e.message || e));
+      });
+
+      ros.on('close', () => {
+        setStatus('error', '🔌 Disconnected');
+      });
+    }
+
+    function subscribeToStream() {
+      if (sub) { sub.unsubscribe(); }
+
+      sub = new ROSLIB.Topic({
+        ros,
+        name: '/phosphene/web_stream/compressed',
+        messageType: 'sensor_msgs/CompressedImage',
+      });
+
+      sub.subscribe(onFrame);
+    }
+
+    function onFrame(msg) {
+      // msg.data is a base64-encoded string of JPEG bytes
+      const img = new Image();
+      img.onload = () => {
+        // Resize canvas to match actual image if needed
+        if (canvas.width !== img.width || canvas.height !== img.height) {
+          canvas.width = img.width;
+          canvas.height = img.height;
+        }
+        ctx.drawImage(img, 0, 0);
+        overlay.classList.add('hidden');
+
+        // ── FPS counter ───────────────────────────────────────────
+        const now = performance.now();
+        if (lastFrameTime !== null) {
+          const dt = now - lastFrameTime;
+          frameCount++;
+          if (now - fpsTs >= 1000) {
+            const fps = (frameCount / ((now - fpsTs) / 1000)).toFixed(1);
+            stats.textContent = `${fps} fps,  ${dt.toFixed(0)} ms/frame`;
+            frameCount = 0;
+            fpsTs = now;
+          }
+        }
+        lastFrameTime = now;
+      };
+      img.src = 'data:image/jpeg;base64,' + msg.data;
+    }
+
+    // Auto-connect on load
+    connect();
+  </script>
+</body>
+
+</html>

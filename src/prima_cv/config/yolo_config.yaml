@@ -9,7 +9,11 @@ yolo_detector:
     device: "cuda:0"                   # "cpu", "cuda:0", or "0" for Jetson GPU
 
     # TensorRT optimization (Jetson Orin Nano)
-    use_tensorrt: true
+    # IMPORTANT: Disable TensorRT until system is running stably.
+    # On Jetson's unified memory, loading a .engine while cuVSLAM + nvblox
+    # are also initializing can cause an OOM → exit code 1 crash.
+    # Once stable, re-enable by setting use_tensorrt: true.
+    use_tensorrt: false
     tensorrt_engine_path: "/ros2_ws/src/prima_cv/models/yolo26n.engine"
 
     # Topics
