@@ -1,0 +1,710 @@
+<!DOCTYPE html>
+<html lang="en">
+<!--
+  prima_vr_viewer.html
+  ─────────────────────────────────────────────────────────────────────────
+  Package : prima_translator
+  Purpose : Google Cardboard-style VR viewer for the PRIMA phosphene stream.
+
+  Layout:
+    ┌─────────────────┬─────────────────┐
+    │   LEFT EYE      │   RIGHT EYE     │
+    │   (black)       │   ┌─────┐       │
+    │                 │   │ 17° │       │
+    │                 │   └─────┘       │
+    └─────────────────┴─────────────────┘
+
+  The phosphene stream is fetched from web_video_server via a plain MJPEG
+  <img> tag — no rosbridge, no roslib, no WebSocket, no backend changes.
+
+  Usage:
+    1. On the host:  python3 -m http.server 8000
+       (from the directory containing this file)
+    2. On the phone:  http://<host-ip>:8000/prima_vr_viewer.html
+    3. Tap the screen to open settings, enter host IP, tap "Enter VR"
+
+  FOV Calculation (Cardboard, f ≈ 42 mm):
+    image_px = 2 × f × tan(FOV/2) × (phone_ppi / 25.4)
+    For 17°:  d = 2 × 42 × tan(8.5°) = 12.55 mm ≈ 210 px @ 425 ppi
+
+  Ratio fallback (headset total FOV ≈ 90° per eye):
+    image_width = (17 / 90) × (screen_width / 2)
+-->
+
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>PRIMA — VR Phosphene Viewer</title>
+  <style>
+    /* ── Reset ────────────────────────────────────────────────────────── */
+    *,
+    *::before,
+    *::after {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    /* Pure black everywhere — critical for VR headsets to avoid light bleed */
+    html,
+    body {
+      background: #000;
+      color: #ccc;
+      font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      touch-action: manipulation;
+      -webkit-user-select: none;
+      user-select: none;
+    }
+
+    /* ── VR split-screen container ───────────────────────────────────── */
+    #vr-container {
+      display: none;
+      /* shown after "Enter VR" */
+      width: 100vw;
+      height: 100vh;
+      flex-direction: row;
+    }
+
+    .eye {
+      flex: 1;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      height: 100%;
+      position: relative;
+      background: #000;
+    }
+
+    /* Thin vertical divider between eyes */
+    .eye+.eye {
+      border-left: 1px solid #111;
+    }
+
+    /* ── Phosphene stream image ──────────────────────────────────────── */
+    .stream-img {
+      image-rendering: pixelated;
+      image-rendering: crisp-edges;
+      border-radius: 50%;
+      /* circular aperture — like looking through an implant */
+      object-fit: contain;
+      background: #000;
+    }
+
+    /* ── Setup screen ────────────────────────────────────────────────── */
+    #setup-screen {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      width: 100vw;
+      height: 100vh;
+      gap: 18px;
+      padding: 20px;
+    }
+
+    #setup-screen h1 {
+      font-size: 1.3rem;
+      font-weight: 700;
+      letter-spacing: 0.06em;
+      color: #9be0ff;
+      text-align: center;
+    }
+
+    #setup-screen h1 span {
+      display: block;
+      font-size: 0.75rem;
+      font-weight: 400;
+      color: #666;
+      letter-spacing: 0.02em;
+      margin-top: 4px;
+    }
+
+    .field-group {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      width: 100%;
+      max-width: 360px;
+    }
+
+    .field-group label {
+      font-size: 0.78rem;
+      color: #888;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+    }
+
+    .field-group input,
+    .field-group select {
+      background: #111;
+      border: 1px solid #333;
+      border-radius: 8px;
+      color: #ddd;
+      padding: 10px 14px;
+      font-size: 0.95rem;
+      outline: none;
+      transition: border-color 0.2s;
+    }
+
+    .field-group input:focus,
+    .field-group select:focus {
+      border-color: #5ba8d4;
+    }
+
+    .row-fields {
+      display: flex;
+      gap: 10px;
+      width: 100%;
+      max-width: 360px;
+    }
+
+    .row-fields .field-group {
+      flex: 1;
+    }
+
+    .hint {
+      font-size: 0.72rem;
+      color: #555;
+      max-width: 360px;
+      text-align: center;
+      line-height: 1.4;
+    }
+
+    #computed-size {
+      font-size: 0.8rem;
+      color: #4ade80;
+      font-variant-numeric: tabular-nums;
+    }
+
+    #btn-enter-vr {
+      margin-top: 8px;
+      background: linear-gradient(135deg, #1a4a7a, #2a6aaa);
+      color: #fff;
+      border: none;
+      border-radius: 12px;
+      padding: 14px 40px;
+      font-size: 1.05rem;
+      font-weight: 600;
+      cursor: pointer;
+      letter-spacing: 0.04em;
+      transition: transform 0.15s, box-shadow 0.2s;
+      box-shadow: 0 4px 20px rgba(40, 120, 200, 0.3);
+    }
+
+    #btn-enter-vr:active {
+      transform: scale(0.96);
+    }
+
+    /* ── Settings overlay (tap to open in VR mode) ───────────────────── */
+    #settings-overlay {
+      display: none;
+      position: fixed;
+      inset: 0;
+      background: rgba(0, 0, 0, 0.92);
+      z-index: 100;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 14px;
+      padding: 20px;
+    }
+
+    #settings-overlay.visible {
+      display: flex;
+    }
+
+    #btn-close-settings {
+      background: #333;
+      color: #ccc;
+      border: 1px solid #555;
+      border-radius: 8px;
+      padding: 10px 30px;
+      font-size: 0.9rem;
+      cursor: pointer;
+      margin-top: 10px;
+    }
+
+    /* ── Stream error indicator ──────────────────────────────────────── */
+    .stream-error {
+      position: absolute;
+      bottom: 12px;
+      font-size: 0.65rem;
+      color: #f87171;
+      text-align: center;
+      opacity: 0;
+      transition: opacity 0.3s;
+    }
+
+    .stream-error.visible {
+      opacity: 1;
+    }
+
+    /* ── Crosshair for the inactive eye (optional alignment aid) ──────── */
+    .crosshair {
+      width: 20px;
+      height: 20px;
+      position: relative;
+    }
+
+    .crosshair::before,
+    .crosshair::after {
+      content: '';
+      position: absolute;
+      background: #222;
+    }
+
+    .crosshair::before {
+      width: 1px;
+      height: 100%;
+      left: 50%;
+      transform: translateX(-50%);
+    }
+
+    .crosshair::after {
+      width: 100%;
+      height: 1px;
+      top: 50%;
+      transform: translateY(-50%);
+    }
+  </style>
+</head>
+
+<body>
+
+  <!-- ════════════════════════════════════════════════════════════════════
+       SETUP SCREEN — shown on first load
+       ════════════════════════════════════════════════════════════════════ -->
+  <div id="setup-screen">
+    <h1>
+      🧠 PRIMA VR Viewer
+      <span>Phosphene stream → right eye, 17° FOV</span>
+    </h1>
+
+    <div class="field-group">
+      <label for="input-host">Host IP (web_video_server)</label>
+      <input id="input-host" type="text" value="localhost" placeholder="e.g. localhost or 192.168.x.x" />
+    </div>
+
+    <div class="field-group">
+      <label for="input-port">web_video_server Port</label>
+      <input id="input-port" type="number" value="8080" />
+    </div>
+
+    <div class="field-group">
+      <label for="input-topic">ROS Topic</label>
+      <input id="input-topic" type="text" value="/phosphene/web_stream" />
+    </div>
+
+    <div class="row-fields">
+      <div class="field-group">
+        <label for="input-fov">Target FOV (°)</label>
+        <input id="input-fov" type="number" value="17" min="1" max="90" step="0.5" />
+      </div>
+      <div class="field-group">
+        <label for="input-headset-fov">Headset FOV (°)</label>
+        <input id="input-headset-fov" type="number" value="90" min="30" max="120" step="1" />
+      </div>
+    </div>
+
+    <div class="row-fields">
+      <div class="field-group">
+        <label for="input-mode">Sizing Mode</label>
+        <select id="input-mode">
+          <option value="ratio" selected>Ratio (simple)</option>
+          <option value="ppi">PPI-based (precise)</option>
+        </select>
+      </div>
+      <div class="field-group" id="ppi-group" style="opacity: 0.4;">
+        <label for="input-ppi">Phone PPI</label>
+        <input id="input-ppi" type="number" value="425" min="100" max="800" step="1" disabled />
+      </div>
+    </div>
+
+    <div class="field-group">
+      <label for="input-eye">Active Eye</label>
+      <select id="input-eye">
+        <option value="right" selected>Right eye</option>
+        <option value="left">Left eye</option>
+      </select>
+    </div>
+
+    <div id="computed-size">—</div>
+
+    <p class="hint">
+      The host must be running <code>web_video_server</code>.<br>
+      Connect phone via USB tethering, then tap "Enter VR".<br>
+      Tap the VR screen to open settings again.
+    </p>
+
+    <button id="btn-enter-vr">▶ Enter VR</button>
+  </div>
+
+  <!-- ════════════════════════════════════════════════════════════════════
+       VR SPLIT-SCREEN VIEW
+       ════════════════════════════════════════════════════════════════════ -->
+  <div id="vr-container">
+    <div class="eye" id="eye-left">
+      <div class="crosshair"></div>
+      <span class="stream-error" id="err-left"></span>
+    </div>
+    <div class="eye" id="eye-right">
+      <div class="crosshair"></div>
+      <span class="stream-error" id="err-right"></span>
+    </div>
+  </div>
+
+  <!-- ════════════════════════════════════════════════════════════════════
+       SETTINGS OVERLAY (accessible by tapping in VR mode)
+       ════════════════════════════════════════════════════════════════════ -->
+  <div id="settings-overlay">
+    <h1 style="font-size:1rem; color:#9be0ff;">⚙ VR Settings</h1>
+
+    <div class="field-group">
+      <label>Host IP</label>
+      <input id="ov-host" type="text" />
+    </div>
+
+    <div class="row-fields">
+      <div class="field-group">
+        <label>Target FOV (°)</label>
+        <input id="ov-fov" type="number" min="1" max="90" step="0.5" />
+      </div>
+      <div class="field-group">
+        <label>Headset FOV (°)</label>
+        <input id="ov-headset-fov" type="number" min="30" max="120" step="1" />
+      </div>
+    </div>
+
+    <div class="row-fields">
+      <div class="field-group">
+        <label>Sizing Mode</label>
+        <select id="ov-mode">
+          <option value="ratio">Ratio</option>
+          <option value="ppi">PPI-based</option>
+        </select>
+      </div>
+      <div class="field-group">
+        <label>Phone PPI</label>
+        <input id="ov-ppi" type="number" min="100" max="800" step="1" />
+      </div>
+    </div>
+
+    <div class="field-group">
+      <label>Active Eye</label>
+      <select id="ov-eye">
+        <option value="right">Right eye</option>
+        <option value="left">Left eye</option>
+      </select>
+    </div>
+
+    <button id="btn-close-settings">✓ Apply & Close</button>
+  </div>
+
+  <!-- ════════════════════════════════════════════════════════════════════
+       JAVASCRIPT
+       ════════════════════════════════════════════════════════════════════ -->
+  <script>
+    // ── State ──────────────────────────────────────────────────────────
+    let config = {
+      host: 'localhost',
+      port: 8080,
+      topic: '/phosphene/web_stream',
+      fovDeg: 17,
+      headsetFovDeg: 90,
+      mode: 'ratio',        // 'ratio' | 'ppi'
+      ppi: 425,
+      focalLengthMm: 42,    // Cardboard default
+      activeEye: 'right',   // 'left' | 'right'
+    };
+
+    let vrActive = false;
+    let streamImg = null;    // the <img> element showing the MJPEG stream
+
+    // ── DOM refs ──────────────────────────────────────────────────────
+    const setupScreen = document.getElementById('setup-screen');
+    const vrContainer = document.getElementById('vr-container');
+    const settingsOverlay = document.getElementById('settings-overlay');
+    const computedSizeEl = document.getElementById('computed-size');
+
+    // Setup inputs
+    const inHost = document.getElementById('input-host');
+    const inPort = document.getElementById('input-port');
+    const inTopic = document.getElementById('input-topic');
+    const inFov = document.getElementById('input-fov');
+    const inHeadsetFov = document.getElementById('input-headset-fov');
+    const inMode = document.getElementById('input-mode');
+    const inPpi = document.getElementById('input-ppi');
+    const inEye = document.getElementById('input-eye');
+    const ppiGroup = document.getElementById('ppi-group');
+
+    // Overlay inputs
+    const ovHost = document.getElementById('ov-host');
+    const ovFov = document.getElementById('ov-fov');
+    const ovHeadsetFov = document.getElementById('ov-headset-fov');
+    const ovMode = document.getElementById('ov-mode');
+    const ovPpi = document.getElementById('ov-ppi');
+    const ovEye = document.getElementById('ov-eye');
+
+    // ── FOV → image size calculation ──────────────────────────────────
+
+    /**
+     * Calculate the image size in CSS pixels for the target FOV.
+     *
+     * Ratio mode:  imagePx = (targetFOV / headsetFOV) × (screenWidth / 2)
+     * PPI mode:    imagePx = 2 × f × tan(θ/2) × (ppi / 25.4)
+     *
+     * Returns { widthPx, heightPx, description }
+     */
+    function calculateImageSize() {
+      const halfScreen = window.innerWidth / 2;
+
+      if (config.mode === 'ppi') {
+        // Physical size in mm
+        const dMm = 2 * config.focalLengthMm * Math.tan((config.fovDeg / 2) * Math.PI / 180);
+        // Convert mm → CSS pixels
+        const pxPerMm = config.ppi / 25.4;
+        // Device pixel ratio correction — CSS pixels = physical pixels / dpr
+        const dpr = window.devicePixelRatio || 1;
+        const sizePx = Math.round((dMm * pxPerMm) / dpr);
+        return {
+          widthPx: sizePx,
+          heightPx: sizePx,
+          description: `PPI mode: ${dMm.toFixed(1)} mm → ${sizePx} CSS px (${config.ppi} ppi, dpr=${dpr.toFixed(1)})`
+        };
+      } else {
+        // Ratio mode — simple proportion
+        const ratio = config.fovDeg / config.headsetFovDeg;
+        const sizePx = Math.round(ratio * halfScreen);
+        return {
+          widthPx: sizePx,
+          heightPx: sizePx,
+          description: `Ratio mode: ${config.fovDeg}°/${config.headsetFovDeg}° × ${halfScreen}px = ${sizePx} CSS px`
+        };
+      }
+    }
+
+    // ── Update computed size display ──────────────────────────────────
+    function updateComputedDisplay() {
+      const size = calculateImageSize();
+      computedSizeEl.textContent = `→ ${size.widthPx} × ${size.heightPx} px  (${size.description})`;
+    }
+
+    // ── Read config from setup inputs ─────────────────────────────────
+    function readSetupInputs() {
+      config.host = inHost.value.trim();
+      config.port = parseInt(inPort.value) || 8080;
+      config.topic = inTopic.value.trim();
+      config.fovDeg = parseFloat(inFov.value) || 17;
+      config.headsetFovDeg = parseFloat(inHeadsetFov.value) || 90;
+      config.mode = inMode.value;
+      config.ppi = parseInt(inPpi.value) || 425;
+      config.activeEye = inEye.value;
+    }
+
+    // ── Read config from overlay inputs ───────────────────────────────
+    function readOverlayInputs() {
+      config.host = ovHost.value.trim();
+      config.fovDeg = parseFloat(ovFov.value) || 17;
+      config.headsetFovDeg = parseFloat(ovHeadsetFov.value) || 90;
+      config.mode = ovMode.value;
+      config.ppi = parseInt(ovPpi.value) || 425;
+      config.activeEye = ovEye.value;
+    }
+
+    // ── Populate overlay with current config ──────────────────────────
+    function populateOverlay() {
+      ovHost.value = config.host;
+      ovFov.value = config.fovDeg;
+      ovHeadsetFov.value = config.headsetFovDeg;
+      ovMode.value = config.mode;
+      ovPpi.value = config.ppi;
+      ovEye.value = config.activeEye;
+    }
+
+    // ── Build MJPEG stream URL ────────────────────────────────────────
+    function getStreamUrl() {
+      return `http://${config.host}:${config.port}/stream?topic=${config.topic}`;
+    }
+
+    // ── Create / update the stream <img> in the active eye ────────────
+    function setupStream() {
+      const eyeLeft = document.getElementById('eye-left');
+      const eyeRight = document.getElementById('eye-right');
+      const errLeft = document.getElementById('err-left');
+      const errRight = document.getElementById('err-right');
+
+      // Clear both eyes
+      // Remove any existing stream images but keep crosshairs and error spans
+      eyeLeft.querySelectorAll('.stream-img').forEach(el => el.remove());
+      eyeRight.querySelectorAll('.stream-img').forEach(el => el.remove());
+
+      // Reset crosshairs — show in inactive eye, hide in active
+      const leftCross = eyeLeft.querySelector('.crosshair');
+      const rightCross = eyeRight.querySelector('.crosshair');
+
+      if (config.activeEye === 'right') {
+        leftCross.style.display = 'block';
+        rightCross.style.display = 'none';
+      } else {
+        leftCross.style.display = 'none';
+        rightCross.style.display = 'block';
+      }
+
+      // Calculate image size
+      const size = calculateImageSize();
+
+      // Create stream image
+      streamImg = document.createElement('img');
+      streamImg.className = 'stream-img';
+      streamImg.width = size.widthPx;
+      streamImg.height = size.heightPx;
+      streamImg.style.width = size.widthPx + 'px';
+      streamImg.style.height = size.heightPx + 'px';
+      streamImg.alt = 'Phosphene stream';
+
+      // Error handling
+      const errEl = config.activeEye === 'right' ? errRight : errLeft;
+      const otherErr = config.activeEye === 'right' ? errLeft : errRight;
+      errEl.textContent = '';
+      errEl.classList.remove('visible');
+      otherErr.textContent = '';
+      otherErr.classList.remove('visible');
+
+      streamImg.onerror = () => {
+        errEl.textContent = '⚠ Stream unavailable — check host IP';
+        errEl.classList.add('visible');
+        // Retry after 3 seconds
+        setTimeout(() => {
+          if (streamImg) {
+            streamImg.src = getStreamUrl() + '&_t=' + Date.now();
+          }
+        }, 3000);
+      };
+
+      streamImg.onload = () => {
+        errEl.classList.remove('visible');
+      };
+
+      // Set stream source — MJPEG from web_video_server
+      streamImg.src = getStreamUrl();
+
+      // Insert into the active eye
+      const activeEyeEl = config.activeEye === 'right' ? eyeRight : eyeLeft;
+      activeEyeEl.insertBefore(streamImg, activeEyeEl.querySelector('.stream-error'));
+    }
+
+    // ── Enter VR mode ─────────────────────────────────────────────────
+    function enterVR() {
+      readSetupInputs();
+
+      // Hide setup, show VR
+      setupScreen.style.display = 'none';
+      vrContainer.style.display = 'flex';
+      vrActive = true;
+
+      // Request fullscreen
+      const el = document.documentElement;
+      const rfs = el.requestFullscreen || el.webkitRequestFullscreen || el.mozRequestFullScreen;
+      if (rfs) {
+        rfs.call(el).catch(() => { });
+      }
+
+      // Lock to landscape
+      if (screen.orientation && screen.orientation.lock) {
+        screen.orientation.lock('landscape-primary').catch(() => { });
+      }
+
+      // Prevent screen from sleeping
+      if ('wakeLock' in navigator) {
+        navigator.wakeLock.request('screen').catch(() => { });
+      }
+
+      setupStream();
+    }
+
+    // ── Settings overlay ──────────────────────────────────────────────
+    function openSettings() {
+      populateOverlay();
+      settingsOverlay.classList.add('visible');
+    }
+
+    function closeSettings() {
+      readOverlayInputs();
+      settingsOverlay.classList.remove('visible');
+
+      // Rebuild stream with new settings
+      if (streamImg) {
+        streamImg.src = '';  // stop current stream
+      }
+      setupStream();
+    }
+
+    // ── Tap handler: open settings in VR mode ─────────────────────────
+    vrContainer.addEventListener('click', (e) => {
+      // Don't open settings if tapping the stream image
+      if (e.target === streamImg) return;
+      openSettings();
+    });
+
+    // Double-tap on stream to open settings too
+    let lastTap = 0;
+    vrContainer.addEventListener('touchend', (e) => {
+      const now = Date.now();
+      if (now - lastTap < 300) {
+        openSettings();
+      }
+      lastTap = now;
+    });
+
+    // ── Event listeners ───────────────────────────────────────────────
+
+    // Setup screen — live preview of computed size
+    [inFov, inHeadsetFov, inMode, inPpi].forEach(el => {
+      el.addEventListener('input', () => {
+        readSetupInputs();
+        updateComputedDisplay();
+      });
+    });
+
+    // Mode toggle — enable/disable PPI field
+    inMode.addEventListener('change', () => {
+      const isPpi = inMode.value === 'ppi';
+      inPpi.disabled = !isPpi;
+      ppiGroup.style.opacity = isPpi ? '1' : '0.4';
+      readSetupInputs();
+      updateComputedDisplay();
+    });
+
+    // Enter VR button
+    document.getElementById('btn-enter-vr').addEventListener('click', enterVR);
+
+    // Close settings button
+    document.getElementById('btn-close-settings').addEventListener('click', closeSettings);
+
+    // Recalculate on orientation change / resize
+    window.addEventListener('resize', () => {
+      updateComputedDisplay();
+      if (vrActive) {
+        setupStream();
+      }
+    });
+
+    // ── Initialise ────────────────────────────────────────────────────
+    updateComputedDisplay();
+
+    // Try to detect host IP from the page URL (if served from host)
+    try {
+      const pageHost = window.location.hostname;
+      if (pageHost && pageHost !== 'localhost' && pageHost !== '127.0.0.1' && pageHost !== '') {
+        inHost.value = pageHost;
+        config.host = pageHost;
+        updateComputedDisplay();
+      }
+    } catch (_) { }
+  </script>
+</body>
+
+</html>
