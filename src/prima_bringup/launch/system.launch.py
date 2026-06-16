@@ -54,6 +54,10 @@ def generate_launch_description() -> LaunchDescription:
         "use_pipeline", default_value="true",
         description="Launch the Phosphene Translator pipeline.",
     )
+    arg_use_streamer = DeclareLaunchArgument(
+        "use_streamer", default_value="true",
+        description="Launch percept_streamer_node + web_video_server (MJPEG on :8080).",
+    )
 
     # ─── Package shares ─────────────────────────────────────────────────
     bringup_share     = FindPackageShare("prima_bringup")
@@ -160,8 +164,37 @@ def generate_launch_description() -> LaunchDescription:
                     )
                 ),
                 condition=IfCondition(LaunchConfiguration("use_pipeline")),
+                launch_arguments={
+                    "use_streamer": LaunchConfiguration("use_streamer"),
+                }.items(),
             ),
-            LogInfo(msg="[system.launch] ✅ pipeline.launch.py loaded (25s delay)"),
+            LogInfo(msg="[system.launch] ✅ pipeline.launch.py loaded (25s delay, includes percept_streamer)"),
+        ],
+    )
+
+    # =====================================================================
+    #  7. web_video_server (optional, delayed 27 s)
+    #  Starts after percept_streamer_node has had time to initialise and
+    #  begin publishing /phosphene/web_stream so the server finds the topic
+    #  on first subscription.  Binds on 0.0.0.0:8080 so the stream is
+    #  reachable from any network interface.
+    #  Browser URL: http://<robot-ip>:8080/stream?topic=/phosphene/web_stream
+    # =====================================================================
+    web_video_server_node = TimerAction(
+        period=27.0,
+        actions=[
+            Node(
+                condition=IfCondition(LaunchConfiguration("use_streamer")),
+                package="web_video_server",
+                executable="web_video_server",
+                name="web_video_server",
+                output="screen",
+                parameters=[{
+                    "port":    8080,
+                    "address": "0.0.0.0",
+                }],
+            ),
+            LogInfo(msg="[system.launch] ✅ web_video_server started on :8080 (27s delay)"),
         ],
     )
 
@@ -177,23 +210,27 @@ def generate_launch_description() -> LaunchDescription:
             "║  Mapping : nvblox (3-D ESDF, feeds Nav2 costmap)       ║\n",
             "║  Nav     : Nav2 (NavFn + DWB)                          ║\n",
             "║  Bridge  : rosbridge_suite (port 9090)                 ║\n",
-            "║  Pipeline: prima_translator (delayed 15s)              ║\n",
+            "║  Pipeline: prima_translator (delayed 25s)              ║\n",
+            "║  Streamer: percept_streamer_node (t+26s)               ║\n",
+            "║  WebVid  : web_video_server :8080 (t+27s)             ║\n",
             "╚══════════════════════════════════════════════════════════╝\n",
         ]
     )
 
-    # ─── Assemble ───────────────────────────────────────────────────────
+    # ─── Assemble ───────────────────────────────────────────────────────────────────
     return LaunchDescription([
         arg_use_rviz,
         arg_use_rosbridge,
         arg_camera_name,
         arg_use_yolo,
         arg_use_pipeline,
+        arg_use_streamer,
         banner,
         perception_launch,
         navigation_launch,
         rviz2_node,
         rosbridge_node,
         yolo_launch,
-        pipeline_launch
+        pipeline_launch,
+        web_video_server_node,
     ])
