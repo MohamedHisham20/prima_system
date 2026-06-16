@@ -50,12 +50,17 @@ def generate_launch_description() -> LaunchDescription:
     "use_yolo", default_value="true",
     description="Launch YOLO detector for object detection.",
 )
+    arg_use_pipeline = DeclareLaunchArgument(
+        "use_pipeline", default_value="true",
+        description="Launch the Phosphene Translator pipeline.",
+    )
 
     # ─── Package shares ─────────────────────────────────────────────────
     bringup_share     = FindPackageShare("prima_bringup")
     perception_share  = FindPackageShare("prima_perception")
     navigation_share  = FindPackageShare("prima_navigation")
     cv_share = FindPackageShare("prima_cv")
+    translator_share = FindPackageShare("prima_translator")
 
     rviz_config = PathJoinSubstitution([bringup_share, "rviz", "prima.rviz"])
 
@@ -115,19 +120,50 @@ def generate_launch_description() -> LaunchDescription:
     )
 
     # =====================================================================
-    #  5. YOLO Detector (optional)
+    #  5. YOLO Detector (optional, delayed 10 s)
+    #  Delayed to allow Isaac ROS cuVSLAM + OAK-D driver to finish their
+    #  GPU/CUDA initialization before YOLO tries to allocate the TensorRT
+    #  engine.  On Jetson (unified memory), simultaneous allocations from
+    #  cuVSLAM + nvblox + YOLO cause OOM → exit code 1 on yolo_detector.
     # =====================================================================
-    yolo_launch = IncludeLaunchDescription(
-    PythonLaunchDescriptionSource(
-        PathJoinSubstitution(
-            [cv_share, "launch", "yolo_detector.launch.py"]
-        )
-    ),
-    condition=IfCondition(LaunchConfiguration("use_yolo")),
-    launch_arguments={
-        "camera_name": LaunchConfiguration("camera_name"),
-    }.items(),
-)
+    yolo_launch = TimerAction(
+        period=10.0,
+        actions=[
+            IncludeLaunchDescription(
+                PythonLaunchDescriptionSource(
+                    PathJoinSubstitution(
+                        [cv_share, "launch", "yolo_detector.launch.py"]
+                    )
+                ),
+                condition=IfCondition(LaunchConfiguration("use_yolo")),
+                launch_arguments={
+                    "camera_name": LaunchConfiguration("camera_name"),
+                }.items(),
+            ),
+            LogInfo(msg="[system.launch] ✅ yolo_detector.launch.py loaded (10s delay)"),
+        ],
+    )
+
+    # =====================================================================
+    #  6. Phosphene Translator Pipeline (delayed 25 s)
+    #  Waits for YOLO (t=10s) to finish loading TensorRT engine (~10-15s
+    #  first-time export on Jetson) before pipeline_node starts and
+    #  pulse2percept.ScoreboardModel.build() allocates more memory.
+    # =====================================================================
+    pipeline_launch = TimerAction(
+        period=25.0,
+        actions=[
+            IncludeLaunchDescription(
+                PythonLaunchDescriptionSource(
+                    PathJoinSubstitution(
+                        [translator_share, "launch", "pipeline.launch.py"]
+                    )
+                ),
+                condition=IfCondition(LaunchConfiguration("use_pipeline")),
+            ),
+            LogInfo(msg="[system.launch] ✅ pipeline.launch.py loaded (25s delay)"),
+        ],
+    )
 
     # ─── Banner ─────────────────────────────────────────────────────────
     banner = LogInfo(
@@ -141,6 +177,7 @@ def generate_launch_description() -> LaunchDescription:
             "║  Mapping : nvblox (3-D ESDF, feeds Nav2 costmap)       ║\n",
             "║  Nav     : Nav2 (NavFn + DWB)                          ║\n",
             "║  Bridge  : rosbridge_suite (port 9090)                 ║\n",
+            "║  Pipeline: prima_translator (delayed 15s)              ║\n",
             "╚══════════════════════════════════════════════════════════╝\n",
         ]
     )
@@ -151,10 +188,12 @@ def generate_launch_description() -> LaunchDescription:
         arg_use_rosbridge,
         arg_camera_name,
         arg_use_yolo,
+        arg_use_pipeline,
         banner,
         perception_launch,
         navigation_launch,
         rviz2_node,
         rosbridge_node,
-        yolo_launch
+        yolo_launch,
+        pipeline_launch
     ])
