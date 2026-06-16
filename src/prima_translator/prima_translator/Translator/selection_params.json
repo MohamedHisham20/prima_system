@@ -1,8 +1,7 @@
 {
   "weights": {
-    "dist": 0.6,
-    "sem": 0.3,
-    "conf": 0.1
+    "dist": 0.7,
+    "sem": 0.3
   },
   "semantic_priority": {
     "person": 1.0,

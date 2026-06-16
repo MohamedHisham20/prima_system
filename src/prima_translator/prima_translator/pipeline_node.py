@@ -10,17 +10,16 @@ Purpose : Full end-to-end phosphene pipeline wired to the **real robot**
     │  prima_cv / YoloDetectorNode                                    │
     │    /yolo/detections  std_msgs/String (JSON)                     │
     │    bbox: [x1, y1, x2, y2]  in RGB image pixels                 │
+    │    depth_m: float  (metres, per detection)                      │
     │                        │                                        │
-    │  prima_navigation / Nav2                                        │
-    │    /plan  nav_msgs/Path  (map frame, metres)                    │
-    │                        │                                        │
-    │  prima_perception / OAK-D driver                                │
-    │    /oak/stereo/image_raw  sensor_msgs/Image  (16UC1 depth mm)   │
+    │  prima_navigation / BionicProjectionNode                        │
+    │    /bionic_frame  std_msgs/Int32  (horizontal pixel coord)      │
     │                        │                                        │
     │                        ▼                                        │
     │  PhosphenePipelineNode  [THIS NODE]                             │
     │    • parses YOLO JSON, converts XYXY→[x,y,w,h]                 │
-    │    • projects Nav2 map-frame path → image pixel proxy            │
+    │    • depth comes from YOLO depth_m only (no depth camera)       │
+    │    • freepath ball position driven by /bionic_frame only        │
     │    → Layer 4  SceneTranslator                                   │
     │    → Layer 5  Painter  (128×128 canvas)                        │
     │    → pulse2percept simulation (ScoreboardModel)                 │
@@ -32,9 +31,8 @@ Purpose : Full end-to-end phosphene pipeline wired to the **real robot**
     └─────────────────────────────────────────────────────────────────┘
 
 Subscribes:
-    /yolo/detections        std_msgs/String         – YOLO JSON (prima_cv)
-    /plan                   nav_msgs/Path           – Nav2 global path (metres)
-    /oak/stereo/image_raw   sensor_msgs/Image       – OAK-D depth (16UC1, mm)
+    /yolo/detections        std_msgs/String   – YOLO JSON (prima_cv)
+    /bionic_frame           std_msgs/Int32    – horizontal pixel for freepath ball
 
 Publishes:
     /phosphene/canvas       sensor_msgs/Image  mono8  – geometric 128×128
@@ -44,45 +42,24 @@ Parameters:
     painter.padding          (bool,  default True)   – ring around freepath ball
     painter.flashing         (bool,  default False)  – flash the freepath ball
     painter.flash_period     (int,   default 30)     – frames per flash cycle
-    path_scale_px_per_m      (float, default 80.0)   – metres → pixels scale for
-                                                       the Nav2 path projection.
-                                                       Tune so the path fits the
-                                                       depth image at your typical
-                                                       corridor / street width.
-
-Nav2 Path Projection
-────────────────────
-Nav2 publishes /plan in the *map* frame (absolute metres).  The Painter expects
-pixel coordinates on the depth image plane.  We convert them as follows without
-needing any TF lookup:
-
-  1. Use the first path pose as the robot's current position proxy.
-  2. Compute each path point relative to that origin.
-  3. Estimate the robot's forward heading from the direction of the first two
-     path waypoints.
-  4. Rotate all relative vectors into a camera-aligned frame:
-       forward (robot X)  →  image Y  (high Y = close to robot = bottom of image)
-       lateral (robot Y)  →  image X  (centred on image midpoint)
-  5. Scale by path_scale_px_per_m, clip to the image bounds.
 
 Notes:
     • Single-threaded executor → no mutex needed for state caches.
     • pulse2percept ScoreboardModel is built once at startup (expensive).
     • No temporal model is used (spatial-only percept, single static frame).
+    • Depth is sourced exclusively from YOLO depth_m field.
+    • Freepath ball is positioned exclusively by /bionic_frame.
 """
 
 import json
-import math
 
 import rclpy
 from rclpy.node import Node
-from rclpy.qos import qos_profile_sensor_data
 import numpy as np
 
 # ── ROS 2 messages ────────────────────────────────────────────────────────────
 from sensor_msgs.msg import Image
 from std_msgs.msg import String, Int32
-from nav_msgs.msg import Path
 from cv_bridge import CvBridge
 
 # ── Layer 4 & 5 architectural components ─────────────────────────────────────
@@ -134,13 +111,6 @@ class PhosphenePipelineNode(Node):
         )
         self.bridge = CvBridge()
 
-        # ── Nav2 path projection scale ────────────────────────────────────────
-        # Controls how many pixels correspond to one metre of real-world path.
-        # Default 80 px/m → a 640 px-wide image covers 8 m laterally.
-        # Tune this parameter live with:
-        #   ros2 param set /phosphene_pipeline_node path_scale_px_per_m 100.0
-        self.declare_parameter("path_scale_px_per_m", 80.0)
-
         # ── pulse2percept setup ───────────────────────────────────────────────
         self.get_logger().info("🧠 Building pulse2percept ScoreboardModel…")
         self.implant = PRIMA(x=0, y=0, z=300)
@@ -160,14 +130,13 @@ class PhosphenePipelineNode(Node):
         # ── Asynchronous state caches ─────────────────────────────────────────
         #   Safe without locks — rclpy.spin() is single-threaded.
         self.latest_detections: list = []       # list[dict] with [x,y,w,h] bbox
-        self.latest_centerline: list = []       # list[[px_x, px_y]] in image space
         self.latest_image_wh:   tuple = (640, 400)  # YOLO source image size
                                                     # (updated from JSON payload)
-        self.latest_bionic_x: int = -1          # Horizontal coordinate from /bionic_frame
+        self.latest_bionic_x: int = -1          # Horizontal pixel from /bionic_frame
 
         # ── Subscribers ───────────────────────────────────────────────────────
 
-        # YOLO detections from prima_cv (std_msgs/String JSON, NOT Detection2DArray)
+        # YOLO detections from prima_cv (std_msgs/String JSON)
         self.create_subscription(
             String,
             '/yolo/detections',
@@ -175,27 +144,7 @@ class PhosphenePipelineNode(Node):
             10,
         )
 
-        # Nav2 global path (map frame, metres)
-        self.create_subscription(
-            Path,
-            '/plan',
-            self._freepath_callback,
-            10,
-        )
-
-        # OAK-D stereo depth image — drives the main pipeline loop.
-        # [QoS Fix]: Depth cameras (like OAK-D) typically publish using a 'Best Effort' QoS policy
-        # for high-bandwidth sensor data. If we subscribe using a 'Reliable' policy (e.g. depth=10),
-        # ROS 2 will consider the QoS incompatible and silently drop all messages.
-        # We use `qos_profile_sensor_data` here to ensure we correctly match the publisher's Best Effort QoS.
-        # self.create_subscription(
-        #     Image,
-        #     '/oak/stereo/image_raw',
-        #     self._depth_callback,
-        #     qos_profile_sensor_data,
-        # )
-
-        # Bionic frame projection (horizontal pixel coordinate)
+        # Bionic frame projection (horizontal pixel coordinate) — drives freepath ball
         self.create_subscription(
             Int32,
             '/bionic_frame',
@@ -213,7 +162,7 @@ class PhosphenePipelineNode(Node):
 
         self.get_logger().info(
             "✅ Pipeline ready.\n"
-            "   Subscribing : /yolo/detections | /plan | /oak/stereo/image_raw\n"
+            "   Subscribing : /yolo/detections | /bionic_frame\n"
             "   Publishing  : /phosphene/canvas | /phosphene/percept"
         )
 
@@ -296,6 +245,7 @@ class PhosphenePipelineNode(Node):
     def _execute_pipeline(self) -> None:
         """
         Execute the Phosphene Pipeline using the latest cached data.
+        Triggered on every YOLO detection message.
         """
         try:
             image_size = self.latest_image_wh
@@ -305,117 +255,55 @@ class PhosphenePipelineNode(Node):
             self.painter.flash_period = max(2, int(self.get_parameter('painter.flash_period').value))
             self.painter.padding      = bool(self.get_parameter('painter.padding').value)
 
-            # 3. Layer 4: SceneTranslator
+            # Layer 4: SceneTranslator
+            # centerline=[] because freepath ball is driven by /bionic_frame, not Nav2.
             translation_result = self.translator.translate(
                 detections  = self.latest_detections,
-                depth_numpy = None,  # Relying on YOLO depth_m
-                centerline  = self.latest_centerline,
+                centerline  = [],
                 image_size  = image_size,
             )
 
-            # 4. Layer 5: Painter → grayscale canvas (128, 128) uint8
-            freepath_ball = translation_result.get('freepath_ball')
-
-            # Override horizontal position with bionic projection if valid
+            # Layer 5: Painter → grayscale canvas (128×128) uint8
+            # Build freepath ball from bionic_frame only.
+            # If no valid bionic_frame yet, no ball is drawn.
+            freepath_ball = None
             if self.latest_bionic_x >= 0:
-                if freepath_ball:
-                    freepath_ball["center"][0] = self.latest_bionic_x
-                else:
-                    freepath_ball = {
-                        "center": [self.latest_bionic_x, 120],
-                        "radius": 8
-                    }
+                freepath_ball = {
+                    "center": [self.latest_bionic_x, 120],
+                    "radius": 8,
+                }
 
             canvas = self.painter.paint(
                 selected_objects = translation_result['selected_objects'],
                 freepath_ball    = freepath_ball,
             )
 
-            # Generate a common timestamp for the published messages
-            now_msg = self.get_clock().now().to_msg()
-            header = rclpy.msg.Header()
-            header.stamp = now_msg
-            header.frame_id = "oak_rgb_camera_optical_frame"
+            # Guard: canvas must be a valid non-empty uint8 array
+            if canvas is None or canvas.size == 0:
+                self.get_logger().warn(
+                    "Painter returned empty canvas — skipping publish.",
+                    throttle_duration_sec=2.0,
+                )
+                return
 
-            # 5. Publish raw geometric canvas
-            self._publish_mono8(canvas, header, self.canvas_pub)
+            # Publish raw geometric canvas (no timestamp header)
+            self._publish_mono8(canvas, self.canvas_pub)
 
-            # 6. pulse2percept simulation (spatial-only, no temporal model)
+            # pulse2percept simulation (spatial-only, no temporal model)
             phosphene = self._run_p2p(canvas)
 
-            # 7. Publish simulated phosphene percept
-            self._publish_mono8(phosphene, header, self.phosphene_pub)
+            if phosphene is None or phosphene.size == 0:
+                self.get_logger().warn(
+                    "p2p returned empty percept — skipping publish.",
+                    throttle_duration_sec=2.0,
+                )
+                return
+
+            # Publish simulated phosphene percept
+            self._publish_mono8(phosphene, self.phosphene_pub)
 
         except Exception as exc:
             self.get_logger().error(f"Pipeline error: {exc}", throttle_duration_sec=2.0)
-
-    def _freepath_callback(self, msg: Path) -> None:
-        """
-        Project a Nav2 map-frame path (metres) into image pixel coordinates.
-
-        Nav2 publishes /plan in the *map* frame with absolute coordinates in
-        metres.  The SceneTranslator Mapper expects pixel coordinates on the
-        depth image plane.  We convert them without a TF lookup by:
-
-          1. Origin  = first path pose (proxy for robot's current position).
-          2. Heading = direction from first → second waypoint (if available).
-          3. Rotate  each point into a camera-aligned frame:
-               robot-forward (along heading)  →  image Y  (inverted: far=top)
-               robot-lateral (perpendicular)  →  image X  (centred)
-          4. Scale by path_scale_px_per_m and offset to image centre.
-
-        The resulting pixel list is clipped to the depth image dimensions
-        read from the most recent depth frame (latest_image_wh, updated in
-        _depth_callback).  Points outside the image are discarded — the Mapper
-        already handles this and will simply not draw a ball if none remain.
-        """
-        poses = msg.poses
-        if not poses:
-            self.latest_centerline = []
-            return
-
-        # ── 1. Origin: first path pose as robot position proxy ────────────────
-        ox = poses[0].pose.position.x
-        oy = poses[0].pose.position.y
-
-        # ── 2. Robot heading from first two waypoints ─────────────────────────
-        if len(poses) > 1:
-            dx = poses[1].pose.position.x - ox
-            dy = poses[1].pose.position.y - oy
-            heading = math.atan2(dy, dx)
-        else:
-            heading = 0.0
-
-        cos_h = math.cos(heading)
-        sin_h = math.sin(heading)
-
-        # ── 3. Scale factor (metres → pixels) ─────────────────────────────────
-        scale = float(self.get_parameter("path_scale_px_per_m").value)
-
-        # Image dimensions from the most recent depth frame (or YOLO image as
-        # fallback — the Mapper normalises both to the same 128×128 target).
-        img_w, img_h = self.latest_image_wh
-
-        # ── 4. Project each path pose ─────────────────────────────────────────
-        pixel_path = []
-        for ps in poses:
-            # Vector from robot to this waypoint in map frame
-            rx = ps.pose.position.x - ox
-            ry = ps.pose.position.y - oy
-
-            # Rotate into camera-aligned frame
-            forward = cos_h * rx + sin_h * ry   # along robot heading
-            lateral = -sin_h * rx + cos_h * ry  # perpendicular to heading
-
-            # Map to image pixels
-            #   lateral  → X: centred on image midpoint
-            #   forward  → Y: inverted (forward = up = smaller Y = top of image)
-            px = int(img_w / 2.0 + lateral * scale)
-            py = int(img_h       - forward * scale)  # robot at bottom
-
-            pixel_path.append([px, py])
-
-        self.latest_centerline = pixel_path
 
 
 
@@ -453,12 +341,10 @@ class PhosphenePipelineNode(Node):
     def _publish_mono8(
         self,
         image: np.ndarray,
-        header,
         publisher,
     ) -> None:
         """Publish a 2-D uint8 numpy array as a mono8 ROS Image."""
         out_msg = self.bridge.cv2_to_imgmsg(image, encoding='mono8')
-        out_msg.header = header   # keep timestamps synchronised
         publisher.publish(out_msg)
 
 
