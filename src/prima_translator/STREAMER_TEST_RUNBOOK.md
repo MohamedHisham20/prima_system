@@ -206,6 +206,8 @@ Boot order:
 ```
 
 ---
+cd ~/workspace/prima_system/src/prima_translator/prima_translator/
+python3 -m http.server 8081
 
 ## Files Changed This Session
 
