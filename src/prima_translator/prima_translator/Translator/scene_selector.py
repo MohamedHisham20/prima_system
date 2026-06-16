@@ -12,17 +12,19 @@ class SceneSelector:
         self.k_max = int(k_max)
 
     def _score(self, obj: Dict[str, Any]) -> float:
-        proximity = float(obj.get("proximity", 0.0))
+        proximity    = float(obj.get("proximity",    0.0))
         class_weight = float(obj.get("class_weight", 1.0))
+        confidence   = float(obj.get("confidence",   0.5))
 
-        w_dist = float(self.weights.get("dist", 0.7))
+        w_dist = float(self.weights.get("dist", 0.6))
         w_sem  = float(self.weights.get("sem",  0.3))
+        w_conf = float(self.weights.get("conf", 0.1))
 
         max_sem = max([1.0] + [float(v) for v in self.semantic_priority.values()])
         semantic_norm = class_weight / max_sem
 
-        denom = max(1e-6, w_dist + w_sem)
-        score = (w_dist * proximity + w_sem * semantic_norm) / denom
+        denom = max(1e-6, w_dist + w_sem + w_conf)
+        score = (w_dist * proximity + w_sem * semantic_norm + w_conf * confidence) / denom
         return float(np.clip(score, 0.0, 1.0))
 
     def select(self, enriched: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
