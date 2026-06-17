@@ -59,8 +59,8 @@ def generate_launch_description() -> LaunchDescription:
     bringup_share     = FindPackageShare("prima_bringup")
     perception_share  = FindPackageShare("prima_perception")
     navigation_share  = FindPackageShare("prima_navigation")
-    cv_share = FindPackageShare("prima_cv")
-    translator_share = FindPackageShare("prima_translator")
+    cv_share          = FindPackageShare("prima_cv")
+    translator_share  = FindPackageShare("prima_translator")
 
     rviz_config = PathJoinSubstitution([bringup_share, "rviz", "prima.rviz"])
 
@@ -162,6 +162,29 @@ def generate_launch_description() -> LaunchDescription:
                 condition=IfCondition(LaunchConfiguration("use_pipeline")),
             ),
             LogInfo(msg="[system.launch] ✅ pipeline.launch.py loaded (25s delay)"),
+        ],
+    )
+
+    # =====================================================================
+    #  7. Conventional Edge Pipeline (optional, delayed 10 s)
+    #  Runs RGB → FoV crop → Canny → p2p ScoreboardModel independently
+    #  of YOLO.  Can be used together with or instead of pipeline_launch.
+    # =====================================================================
+    edge_pipeline_launch = TimerAction(
+        period=10.0,
+        actions=[
+            IncludeLaunchDescription(
+                PythonLaunchDescriptionSource(
+                    PathJoinSubstitution(
+                        [conventional_share, "launch", "edge_pipeline.launch.py"]
+                    )
+                ),
+                condition=IfCondition(LaunchConfiguration("use_edge_pipeline")),
+                launch_arguments={
+                    "camera_name": LaunchConfiguration("camera_name"),
+                }.items(),
+            ),
+            LogInfo(msg="[system.launch] ✅ edge_pipeline.launch.py loaded (10s delay)"),
         ],
     )
 
