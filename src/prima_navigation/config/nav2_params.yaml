@@ -309,6 +309,9 @@ planner_server:
     expected_planner_frequency: 10.0
     use_sim_time: false
     planner_plugins: ["GridBased"]
+    max_planning_retries: 999999
+    planning_timeout: 5.0
+
     GridBased:
       plugin: "nav2_navfn_planner/NavfnPlanner"
       tolerance: 0.5

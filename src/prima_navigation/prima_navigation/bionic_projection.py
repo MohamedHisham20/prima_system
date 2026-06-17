@@ -99,6 +99,7 @@ class AfterDawnVisualizer(Node):
             fu = max(1, min(W - 2, int(fu_raw)))
             # fv = max(1, min(H - 2, int(fv_raw)))
             # ball_size = max(3, int(8.0 / (nz + 0.1)))
+            val = fu  # ← FIX: assign the computed pixel to val for publishing
 
             self.get_logger().debug(
                 f'[step 4] projection fu_raw={fu_raw:.1f}→fu={fu}  '
