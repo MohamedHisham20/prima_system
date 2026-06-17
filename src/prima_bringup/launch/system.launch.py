@@ -166,27 +166,7 @@ def generate_launch_description() -> LaunchDescription:
     )
 
     # =====================================================================
-    #  7. Conventional Edge Pipeline (optional, delayed 10 s)
-    #  Runs RGB → FoV crop → Canny → p2p ScoreboardModel independently
-    #  of YOLO.  Can be used together with or instead of pipeline_launch.
-    # =====================================================================
-    edge_pipeline_launch = TimerAction(
-        period=10.0,
-        actions=[
-            IncludeLaunchDescription(
-                PythonLaunchDescriptionSource(
-                    PathJoinSubstitution(
-                        [conventional_share, "launch", "edge_pipeline.launch.py"]
-                    )
-                ),
-                condition=IfCondition(LaunchConfiguration("use_edge_pipeline")),
-                launch_arguments={
-                    "camera_name": LaunchConfiguration("camera_name"),
-                }.items(),
-            ),
-            LogInfo(msg="[system.launch] ✅ edge_pipeline.launch.py loaded (10s delay)"),
-        ],
-    )
+ 
 
     # ─── Banner ─────────────────────────────────────────────────────────
     banner = LogInfo(

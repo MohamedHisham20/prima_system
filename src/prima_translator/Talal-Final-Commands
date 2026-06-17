@@ -1,3 +1,4 @@
+
 # TERMINAL 1
 # Web Streamer Installation
 # Inside WS
@@ -16,3 +17,8 @@ ros2 run prima_translator percept_streamer_node \
 
 # TERMINAL 3
  run system
+
+ ros2 launch prima_conventional edge_pipeline.launch.py
+
+
+
