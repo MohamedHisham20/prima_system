@@ -31,8 +31,13 @@ Purpose : Full end-to-end phosphene pipeline wired to the **real robot**
     └─────────────────────────────────────────────────────────────────┘
 
 Subscribes:
-    /yolo/detections        std_msgs/String   – YOLO JSON (prima_cv)
-    /bionic_frame           std_msgs/Int32    – horizontal pixel for freepath ball
+    /yolo/detections            std_msgs/String  – YOLO JSON (prima_cv)
+    /bionic_frame               std_msgs/Int32   – horizontal pixel for freepath ball
+    /deepsort/tracked_objects   std_msgs/String  – DeepSORT track JSON (optional).
+                                                   Subscribe is always created; if
+                                                   YOLO's enable_tracking=False nothing
+                                                   publishes here and the cache stays
+                                                   empty → velocity term → 0.0.
 
 Publishes:
     /phosphene/canvas       sensor_msgs/Image  mono8  – geometric 128×128
@@ -42,6 +47,9 @@ Parameters:
     painter.padding          (bool,  default True)   – ring around freepath ball
     painter.flashing         (bool,  default False)  – flash the freepath ball
     painter.flash_period     (int,   default 30)     – frames per flash cycle
+    tracks_topic             (str,   default '/deepsort/tracked_objects')
+                                                     – override if your tracker
+                                                       publishes on a different topic.
 
 Notes:
     • Single-threaded executor → no mutex needed for state caches.
@@ -49,6 +57,8 @@ Notes:
     • No temporal model is used (spatial-only percept, single static frame).
     • Depth is sourced exclusively from YOLO depth_m field.
     • Freepath ball is positioned exclusively by /bionic_frame.
+    • Velocity (speed_m_s) is merged from DeepSORT tracks when available.
+      When tracking is disabled the velocity score term is 0.0 (no effect).
 """
 
 import json
@@ -133,6 +143,8 @@ class PhosphenePipelineNode(Node):
         self.latest_image_wh:   tuple = (640, 400)  # YOLO source image size
                                                     # (updated from JSON payload)
         self.latest_bionic_x: int = -1          # Horizontal pixel from /bionic_frame
+        self.latest_tracks:   list = []         # DeepSORT track dicts (may be empty
+                                                # when enable_tracking=False in YOLO)
 
         # ── Subscribers ───────────────────────────────────────────────────────
 
@@ -152,6 +164,18 @@ class PhosphenePipelineNode(Node):
             10,
         )
 
+        # DeepSORT tracks — always subscribed; silent when YOLO tracking is off.
+        # Topic is configurable via ROS 2 parameter in case the tracker publishes
+        # on a different name.
+        self.declare_parameter("tracks_topic", "/deepsort/tracked_objects")
+        tracks_topic = str(self.get_parameter("tracks_topic").value)
+        self.create_subscription(
+            String,
+            tracks_topic,
+            self._tracks_callback,
+            10,
+        )
+
         # ── Publishers ────────────────────────────────────────────────────────
         self.canvas_pub = self.create_publisher(
             Image, '/phosphene/canvas', 10
@@ -162,7 +186,7 @@ class PhosphenePipelineNode(Node):
 
         self.get_logger().info(
             "✅ Pipeline ready.\n"
-            "   Subscribing : /yolo/detections | /bionic_frame\n"
+            f"   Subscribing : /yolo/detections | /bionic_frame | {tracks_topic}\n"
             "   Publishing  : /phosphene/canvas | /phosphene/percept"
         )
 
@@ -171,6 +195,39 @@ class PhosphenePipelineNode(Node):
     def _bionic_frame_callback(self, msg: Int32) -> None:
         """Cache the latest horizontal projection coordinate."""
         self.latest_bionic_x = msg.data
+
+    def _tracks_callback(self, msg: String) -> None:
+        """
+        Cache the latest DeepSORT track list.
+
+        Track JSON format (published by prima_cv when enable_tracking=True):
+            {
+              "tracks": [
+                {
+                  "track_id":    int,
+                  "label":       str,
+                  "confidence":  float,
+                  "bbox":        [x1, y1, x2, y2],   ← XYXY pixel coords
+                  "speed_m_s":   float | absent,     ← 3-D speed (needs depth)
+                  "velocity_2d": {"vx_px": float, "vy_px": float},
+                  ...
+                }
+              ]
+            }
+
+        When YOLO's enable_tracking parameter is False, nothing publishes on
+        this topic and latest_tracks stays [] — the velocity score term
+        is 0.0 in that case (transparent fall-through).
+        """
+        try:
+            payload = json.loads(msg.data)
+        except (json.JSONDecodeError, ValueError) as exc:
+            self.get_logger().warn(
+                f"Invalid DeepSORT JSON: {exc}",
+                throttle_duration_sec=5.0,
+            )
+            return
+        self.latest_tracks = payload.get("tracks", [])
 
     def _detections_callback(self, msg: String) -> None:
         """
@@ -256,9 +313,14 @@ class PhosphenePipelineNode(Node):
             self.painter.padding      = bool(self.get_parameter('painter.padding').value)
 
             # Layer 4: SceneTranslator
+            # Merge velocity from DeepSORT tracks (no-op when tracking is off).
             # centerline=[] because freepath ball is driven by /bionic_frame, not Nav2.
+            detections_with_vel = self._merge_velocity(
+                list(self.latest_detections),
+                self.latest_tracks,
+            )
             translation_result = self.translator.translate(
-                detections  = self.latest_detections,
+                detections  = detections_with_vel,
                 centerline  = [],
                 image_size  = image_size,
             )
@@ -306,6 +368,60 @@ class PhosphenePipelineNode(Node):
             self.get_logger().error(f"Pipeline error: {exc}", throttle_duration_sec=2.0)
 
 
+    # ── Velocity merge helpers ────────────────────────────────────────────────
+
+    @staticmethod
+    def _bbox_iou(xywh: list, xyxy: list) -> float:
+        """
+        IOU between a detection [x, y, w, h] and a track [x1, y1, x2, y2] box.
+        Both are in the same image pixel space.
+        """
+        x1a, y1a = xywh[0], xywh[1]
+        x2a, y2a = xywh[0] + xywh[2], xywh[1] + xywh[3]
+        x1b, y1b, x2b, y2b = xyxy[0], xyxy[1], xyxy[2], xyxy[3]
+        ix1 = max(x1a, x1b); iy1 = max(y1a, y1b)
+        ix2 = min(x2a, x2b); iy2 = min(y2a, y2b)
+        inter = max(0, ix2 - ix1) * max(0, iy2 - iy1)
+        if inter == 0:
+            return 0.0
+        area_a = xywh[2] * xywh[3]
+        area_b = max(0, x2b - x1b) * max(0, y2b - y1b)
+        union = area_a + area_b - inter
+        return inter / union if union > 0 else 0.0
+
+    def _merge_velocity(self, detections: list, tracks: list) -> list:
+        """
+        Match each detection to the closest DeepSORT track (by IOU ≥ 0.2)
+        and copy ``speed_m_s`` and ``velocity_2d`` into the detection dict.
+
+        When ``tracks`` is empty (tracker disabled or not yet received) the
+        detections are returned unchanged — speed_m_s will be absent and
+        the SceneSelector will score velocity as 0.0.
+        """
+        if not tracks:
+            return detections
+
+        for det in detections:
+            best_iou = 0.2          # minimum threshold to accept a match
+            best_trk = None
+            for trk in tracks:
+                trk_bbox = trk.get("bbox")
+                if not trk_bbox or len(trk_bbox) != 4:
+                    continue
+                iou = self._bbox_iou(det["bbox"], trk_bbox)
+                if iou > best_iou:
+                    best_iou = iou
+                    best_trk = trk
+
+            if best_trk is not None:
+                speed = best_trk.get("speed_m_s")       # float | None
+                vel2d = best_trk.get("velocity_2d")     # dict  | None
+                if speed is not None:
+                    det["speed_m_s"]   = float(speed)
+                if vel2d is not None:
+                    det["velocity_2d"] = vel2d
+
+        return detections
 
     # ── pulse2percept simulation ───────────────────────────────────────────────
 

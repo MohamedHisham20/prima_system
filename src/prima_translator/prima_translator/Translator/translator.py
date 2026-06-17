@@ -117,6 +117,9 @@ class SceneTranslator:
                 "depth_pixel": depth_pixel,
                 "proximity": proximity,
                 "class_weight": class_weight,
+                # Velocity from DeepSORT (None when tracker is disabled)
+                "speed_m_s": detection.get("speed_m_s"),
+                "velocity_2d": detection.get("velocity_2d"),
             }
 
             shape_def = self.mapper.resolve_shape(class_name)
