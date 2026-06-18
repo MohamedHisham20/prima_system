@@ -205,6 +205,6 @@ def generate_launch_description() -> LaunchDescription:
         # rviz2_node,
         rosbridge_node,
         yolo_launch,
+        pipeline_launch,
         system_logger_node,
-        pipeline_launch
     ])
