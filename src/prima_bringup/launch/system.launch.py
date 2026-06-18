@@ -207,4 +207,5 @@ def generate_launch_description() -> LaunchDescription:
         yolo_launch,
         pipeline_launch,
         system_logger_node,
+        pipeline_launch
     ])
