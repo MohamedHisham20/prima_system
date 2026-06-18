@@ -82,6 +82,9 @@ from pulse2percept.implants import PRIMA
 from pulse2percept.stimuli import ImageStimulus
 from pulse2percept.models import ScoreboardModel
 
+# ── Prima structured logger ───────────────────────────────────────────────────
+from prima_translator.prima_logger import get_logger, timed, PerformanceTracker
+
 
 class PhosphenePipelineNode(Node):
     """
@@ -101,6 +104,9 @@ class PhosphenePipelineNode(Node):
 
     def __init__(self) -> None:
         super().__init__('phosphene_pipeline_node')
+
+        # ── Structured logger (prima_logger) ──────────────────────────────────
+        self._log = get_logger("pipeline_node")
 
         self.get_logger().info(
             "🚀 Initializing Phosphene Pipeline (p2p ScoreboardModel)…"
@@ -304,26 +310,31 @@ class PhosphenePipelineNode(Node):
         Execute the Phosphene Pipeline using the latest cached data.
         Triggered on every YOLO detection message.
         """
+        tracker = PerformanceTracker(self._log)
         try:
             image_size = self.latest_image_wh
 
             # Re-read painter params every frame so `ros2 param set` takes effect.
-            self.painter.flashing     = bool(self.get_parameter('painter.flashing').value)
-            self.painter.flash_period = max(2, int(self.get_parameter('painter.flash_period').value))
-            self.painter.padding      = bool(self.get_parameter('painter.padding').value)
+            with tracker.stage("Params.reload"):
+                self.painter.flashing     = bool(self.get_parameter('painter.flashing').value)
+                self.painter.flash_period = max(2, int(self.get_parameter('painter.flash_period').value))
+                self.painter.padding      = bool(self.get_parameter('painter.padding').value)
 
             # Layer 4: SceneTranslator
             # Merge velocity from DeepSORT tracks (no-op when tracking is off).
             # centerline=[] because freepath ball is driven by /bionic_frame, not Nav2.
-            detections_with_vel = self._merge_velocity(
-                list(self.latest_detections),
-                self.latest_tracks,
-            )
-            translation_result = self.translator.translate(
-                detections  = detections_with_vel,
-                centerline  = [],
-                image_size  = image_size,
-            )
+            with tracker.stage("Layer4.merge_velocity"):
+                detections_with_vel = self._merge_velocity(
+                    list(self.latest_detections),
+                    self.latest_tracks,
+                )
+
+            with tracker.stage("Layer4.SceneTranslator.translate"):
+                translation_result = self.translator.translate(
+                    detections  = detections_with_vel,
+                    centerline  = [],
+                    image_size  = image_size,
+                )
 
             # Layer 5: Painter → grayscale canvas (128×128) uint8
             # Build freepath ball from bionic_frame only.
@@ -335,37 +346,41 @@ class PhosphenePipelineNode(Node):
                     "radius": 8,
                 }
 
-            canvas = self.painter.paint(
-                selected_objects = translation_result['selected_objects'],
-                freepath_ball    = freepath_ball,
-            )
+            with tracker.stage("Layer5.Painter.paint"):
+                canvas = self.painter.paint(
+                    selected_objects = translation_result['selected_objects'],
+                    freepath_ball    = freepath_ball,
+                )
 
             # Guard: canvas must be a valid non-empty uint8 array
             if canvas is None or canvas.size == 0:
-                self.get_logger().warn(
-                    "Painter returned empty canvas — skipping publish.",
-                    throttle_duration_sec=2.0,
+                self._log.warning(
+                    "Painter returned empty canvas — skipping publish."
                 )
                 return
 
             # Publish raw geometric canvas (no timestamp header)
-            self._publish_mono8(canvas, self.canvas_pub)
+            with tracker.stage("Publish.canvas"):
+                self._publish_mono8(canvas, self.canvas_pub)
 
             # pulse2percept simulation (spatial-only, no temporal model)
-            phosphene = self._run_p2p(canvas)
+            with tracker.stage("Layer6.p2p.simulate"):
+                phosphene = self._run_p2p(canvas)
 
             if phosphene is None or phosphene.size == 0:
-                self.get_logger().warn(
-                    "p2p returned empty percept — skipping publish.",
-                    throttle_duration_sec=2.0,
+                self._log.warning(
+                    "p2p returned empty percept — skipping publish."
                 )
                 return
 
             # Publish simulated phosphene percept
-            self._publish_mono8(phosphene, self.phosphene_pub)
+            with tracker.stage("Publish.percept"):
+                self._publish_mono8(phosphene, self.phosphene_pub)
 
         except Exception as exc:
-            self.get_logger().error(f"Pipeline error: {exc}", throttle_duration_sec=2.0)
+            self._log.error("Pipeline error: %s", exc, exc_info=True)
+        finally:
+            tracker.report()
 
 
     # ── Velocity merge helpers ────────────────────────────────────────────────
