@@ -65,6 +65,16 @@ def generate_launch_description() -> LaunchDescription:
     rviz_config = PathJoinSubstitution([bringup_share, "rviz", "prima.rviz"])
 
     # =====================================================================
+    #  0. System Logger (immediate, crash-safe log capture)
+    # =====================================================================
+    system_logger_node = Node(
+        package="prima_bringup",
+        executable="system_logger",
+        name="system_logger",
+        output="screen",
+    )
+
+    # =====================================================================
     #  1. Perception: Camera + SLAM (immediate)
     # =====================================================================
     perception_launch = IncludeLaunchDescription(
@@ -192,8 +202,9 @@ def generate_launch_description() -> LaunchDescription:
         banner,
         perception_launch,
         navigation_launch,
-        rviz2_node,
+        # rviz2_node,
         rosbridge_node,
         yolo_launch,
-        pipeline_launch
+        pipeline_launch,
+        system_logger_node,
     ])

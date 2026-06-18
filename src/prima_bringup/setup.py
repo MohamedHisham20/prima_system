@@ -21,6 +21,8 @@ setup(
     description="Master launch and RViz config for the PRIMA system.",
     license="Apache-2.0",
     entry_points={
-        "console_scripts": [],
+        "console_scripts": [
+            "system_logger = prima_bringup.system_logger:main",
+        ],
     },
 )
