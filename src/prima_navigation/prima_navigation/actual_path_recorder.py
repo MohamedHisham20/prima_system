@@ -25,7 +25,7 @@ from rclpy.qos import (
     qos_profile_sensor_data,
 )
 from nav_msgs.msg import Odometry
-
+from std_msgs.msg import Float64
 
 class ActualPathRecorder(Node):
     NODE_NAME = "actual_path_recorder"
@@ -68,6 +68,18 @@ class ActualPathRecorder(Node):
         self._save_lock = threading.Lock()
         self._last_msg_time: float = self.get_clock().now().nanoseconds * 1e-9
 
+        # ── New: Buffering and Header State ──────────────────────────────────
+        self._header_written = False
+        self._odom_buffer = []
+        self._initial_dist: float | None = None
+
+        # Subscriber to grab the initial distance from the goal setter
+        self._dist_sub = self.create_subscription(
+            Float64,
+            "/initial_distance",
+            self._distance_callback,
+            10
+        )
         # Write the opening brackets and metadata
         self._write_header()
 
@@ -100,6 +112,7 @@ class ActualPathRecorder(Node):
             f"  QoS profile  : BEST_EFFORT (sensor_data)\n"
             f"  Watchdog     : every {self.WATCHDOG_PERIOD_S} s"
         )
+    
 
     # ── Header ───────────────────────────────────────────────────────────────
 
@@ -112,6 +125,7 @@ class ActualPathRecorder(Node):
                 "start_time": self._session_start.isoformat(),
                 "odom_topic": self._odom_topic,
                 "min_distance_filter_m": self._min_dist,
+                "initial_distance_to_goal_m": self._initial_dist
             }
         }
 
@@ -122,6 +136,7 @@ class ActualPathRecorder(Node):
         with open(self._filename, "w", encoding="utf-8") as f:
             f.write(header_str + ',\n  "trajectory": [\n')
 
+        self._header_written = True
         self.get_logger().info(
             f"[{self.NODE_NAME}] Trajectory file created: {self._filename}"
         )
@@ -155,6 +170,36 @@ class ActualPathRecorder(Node):
                 f"received={self._raw_cb_count}, written={self._msg_count}, "
                 f"last_msg={elapsed:.2f} s ago."
             )
+
+
+    # ── distance callback ─────────────────────────────────────────────────────────
+    def _distance_callback(self, msg: Float64) -> None:
+        """Triggered when the goal setter calculates the first remaining distance."""
+        with self._save_lock:
+            if not self._header_written:
+                self._initial_dist = msg.data
+                self.get_logger().info(f"[{self.NODE_NAME}] 📡 Received initial distance: {self._initial_dist:.2f} m")
+                
+                self._write_header()
+                self._flush_buffer()
+
+    # ── buffer flush ─────────────────────────────────────────────────────────
+    def _flush_buffer(self) -> None:
+        """Writes any odom points that arrived before the header was ready."""
+        if not self._odom_buffer:
+            return
+            
+        try:
+            with open(self._filename, "a", encoding="utf-8") as f:
+                for pt in self._odom_buffer:
+                    if self._msg_count > 0:
+                        f.write(",\n")
+                    f.write(pt)
+                    self._msg_count += 1
+            self.get_logger().info(f"[{self.NODE_NAME}] Flushed {len(self._odom_buffer)} buffered points to disk.")
+            self._odom_buffer.clear()
+        except OSError as exc:
+            self.get_logger().error(f"[{self.NODE_NAME}] Failed to flush buffer: {exc}")
 
     # ── Odom callback ─────────────────────────────────────────────────────────
 
@@ -211,14 +256,18 @@ class ActualPathRecorder(Node):
         # ── Atomic file append ───────────────────────────────────────────────
         try:
             with self._save_lock:
-                with open(self._filename, "a", encoding="utf-8") as f:
-                    if self._msg_count > 0:
-                        f.write(",\n")
-                    f.write(indented_point)
-
-                # Update state INSIDE the lock so _msg_count is consistent
                 self._last_x, self._last_y = x, y
-                self._msg_count += 1
+                
+                if not self._header_written:
+                    # Buffer points until we get the goal distance
+                    self._odom_buffer.append(indented_point)
+                else:
+                    # Write straight to file
+                    with open(self._filename, "a", encoding="utf-8") as f:
+                        if self._msg_count > 0:
+                            f.write(",\n")
+                        f.write(indented_point)
+                    self._msg_count += 1
         except OSError as exc:
             self.get_logger().error(
                 f"[{self.NODE_NAME}] Failed to write point #{self._msg_count + 1}: {exc}"
@@ -241,12 +290,18 @@ class ActualPathRecorder(Node):
     def destroy_node(self) -> None:
         """Safely closes the JSON array when the node is killed."""
         try:
-            with open(self._filename, "a", encoding="utf-8") as f:
-                f.write("\n  ]\n}\n")
+            with self._save_lock:
+                # Fallback: if node is killed before goal is ever sent
+                if not self._header_written:
+                    self.get_logger().warn(f"[{self.NODE_NAME}] Shutting down before receiving goal distance. Writing header anyway.")
+                    self._write_header()
+                    self._flush_buffer()
+
+                with open(self._filename, "a", encoding="utf-8") as f:
+                    f.write("\n  ]\n}\n")
+                    
             self.get_logger().info(
-                f"[{self.NODE_NAME}] File closed. "
-                f"Total points saved: {self._msg_count} "
-                f"(raw callbacks: {self._raw_cb_count})."
+                f"[{self.NODE_NAME}] File closed. Total points saved: {self._msg_count}"
             )
         except Exception as e:
             self.get_logger().error(f"Failed to close JSON: {e}")

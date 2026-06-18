@@ -77,6 +77,11 @@ class DepthProcessor:
         )
         valid_depths = depth_patch[valid_mask]
 
+        print("Depth dtype:", depth_image.dtype)
+        print("Patch min:", np.min(depth_patch))
+        print("Patch max:", np.max(depth_patch))
+        print("Valid count:", valid_depths.size)
+
         if valid_depths.size == 0:
             return None, None
 

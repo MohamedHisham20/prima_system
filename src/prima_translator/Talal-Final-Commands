@@ -1,0 +1,21 @@
+# TERMINAL 1
+# Web Streamer Installation
+# Inside WS
+% apt-get update && apt-get install -y ros-humble-web-video-server
+
+% source /opt/ros/humble/setup.bash && source /ros2_ws/install/setup.bash
+
+ros2 run prima_translator percept_streamer_node \
+  --ros-args \
+  -p stream.jpeg_quality:=85 \
+  -p stream.scale_factor:=4.0
+  
+# TERMINAL 2
+# Inside WS
+% ros2 run web_video_server web_video_server
+
+# TERMINAL 3
+python3 -m http.server 8081
+
+# TERMINAL 4
+ run system

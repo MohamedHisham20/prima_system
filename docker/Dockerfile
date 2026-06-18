@@ -25,7 +25,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 # Install YOLOv8 requirements (Ultra-lightweight flags)
 RUN pip3 install --no-cache-dir "numpy<2.0.0" \
     --no-binary opencv-python \
-    ultralytics
+    ultralytics \
+    deep-sort-realtime
 
 # ── ROS 2 binary packages ──────────────────────────────────────────────────
 RUN apt-get update && apt-get install -y --no-install-recommends \

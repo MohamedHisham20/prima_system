@@ -34,7 +34,7 @@ import tf2_geometry_msgs  # registers PoseStamped transform  # noqa: F401
 # Messages
 # pyrefly: ignore [missing-import]
 from geometry_msgs.msg import PoseStamped, TransformStamped
-
+from std_msgs.msg import Float64
 # Nav2
 from nav2_simple_commander.robot_navigator import BasicNavigator, TaskResult
 
@@ -71,6 +71,15 @@ class StartupGoalSetter(Node):
         # ── Guard flag ──────────────────────────────────────────────────
         self._goal_sent = False
         self._active_goal = None
+
+        # ── Polling timer ───────────────────────────────────────────────
+        self._poll_timer = self.create_timer(
+            self.POLL_PERIOD_SEC,
+            self._poll_tf_callback,
+        )
+
+        self._dist_pub = self.create_publisher(Float64, '/initial_distance', 10)
+        self._initial_dist_published = False
 
         # ── Polling timer ───────────────────────────────────────────────
         self._poll_timer = self.create_timer(
@@ -253,6 +262,15 @@ class StartupGoalSetter(Node):
             feedback = self._navigator.getFeedback()
             if feedback:
                 remaining = feedback.distance_remaining
+                
+                # Publish the initial distance exactly once
+                if not self._initial_dist_published:
+                    dist_msg = Float64()
+                    dist_msg.data = float(remaining)
+                    self._dist_pub.publish(dist_msg)
+                    self._initial_dist_published = True
+                    self.get_logger().info(f"📡 Broadcasted initial distance to recorder: {remaining:.2f} m")
+
                 self.get_logger().info(
                     f"📏  Distance remaining: {remaining:.2f} m"
                 )

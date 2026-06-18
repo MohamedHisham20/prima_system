@@ -1,0 +1,12 @@
+{
+  "metadata": {
+    "dataset": "AfterDawn \u2014 actual executed trajectory",
+    "node": "actual_path_recorder",
+    "start_time": "2026-06-14T12:07:50.935095+00:00",
+    "odom_topic": "/visual_slam/tracking/odometry",
+    "min_distance_filter_m": 0.05
+  },
+  "trajectory": [
+
+  ]
+}
