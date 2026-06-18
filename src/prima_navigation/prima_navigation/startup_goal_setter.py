@@ -94,8 +94,9 @@ class StartupGoalSetter(Node):
     """Wait for SLAM, then send a directional goal exactly once."""
 
     # ── tunables ────────────────────────────────────────────────────────
-    TF_TIMEOUT_SEC  = 5.0   # per-lookup timeout
-    POLL_PERIOD_SEC = 1.0   # how often we check for the TF
+    FORWARD_DISTANCE_M = 3.0  # metres ahead in base_link X-axis
+    TF_TIMEOUT_SEC     = 5.0         # per-lookup timeout
+    POLL_PERIOD_SEC    = 1.0         # how often we check for the TF
 
     def __init__(self):
         print("[startup_goal_setter] __init__ ENTRY", flush=True)
@@ -370,12 +371,18 @@ class StartupGoalSetter(Node):
                 )
                 self._navigator.goToPose(self._active_goal)
                 return  # Leave timer active to keep monitoring
-        elif result == TaskResult.CANCELED:
-            self.get_logger().warn("⚠️   Navigation was cancelled.")
-            self._monitor_timer.cancel()
-        elif result == TaskResult.FAILED:
-            self.get_logger().error("❌  Navigation FAILED.")
-            self._monitor_timer.cancel()
+        # elif result == TaskResult.CANCELED:
+        #     self.get_logger().warn("⚠️   Navigation was cancelled.")
+        #     self._monitor_timer.cancel()
+        elif result == TaskResult.FAILED or result == TaskResult.CANCELED:
+            self.get_logger().warn(
+                "⚠️  Nav2 reported Failure (likely blocked path or stuck). "
+                "Experiment Mode Active: Holding position and retrying in 5 seconds..."
+            )
+            # Do NOT cancel the monitor timer.
+            # Instead, wait a moment and re-send the active goal to pump the life cycle back up.
+            self._navigator.goToPose(self._active_goal)
+            return
         else:
             self.get_logger().warn(f"❓  Unknown result: {result}")
             self._monitor_timer.cancel()

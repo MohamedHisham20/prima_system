@@ -3,8 +3,8 @@ from rclpy.node import Node
 from nav_msgs.msg import Path
 from geometry_msgs.msg import PoseStamped
 from sensor_msgs.msg import Image
+from std_msgs.msg import Header, Int32
 from tf2_ros import Buffer, TransformListener
-from std_msgs.msg import Header
 import numpy as np
 import cv2
 import math
@@ -21,9 +21,9 @@ class AfterDawnVisualizer(Node):
         # TF Listener
         self.tf_buffer = Buffer()
         self.tf_listener = TransformListener(self.tf_buffer, self)
-
-        # Publisher: 128x128 mono8 image on /bionic_frame
-        self.frame_pub = self.create_publisher(Image, '/bionic_frame', 10)
+        # Publisher: Horizontal pixel coordinate on /bionic_frame
+    # self.frame_pub = self.create_publisher(Image, '/bionic_frame', 10)
+        self.frame_pub = self.create_publisher(Int32, '/bionic_frame', 10)
 
         # Subscribers
         self.create_subscription(Path, '/local_plan', self.path_callback, 10)
@@ -95,62 +95,41 @@ class AfterDawnVisualizer(Node):
 
         if nz > 0:
             fu_raw = center_u + (nx / (nz + 0.01)) * focal_length
-            fv_raw = center_v + (0.3  / (nz + 0.01)) * focal_length
+            # fv_raw = center_v + (0.3  / (nz + 0.01)) * focal_length
             fu = max(1, min(W - 2, int(fu_raw)))
-            fv = max(1, min(H - 2, int(fv_raw)))
-            ball_size = max(3, int(8.0 / (nz + 0.1)))
+            # fv = max(1, min(H - 2, int(fv_raw)))
+            # ball_size = max(3, int(8.0 / (nz + 0.1)))
+            val = fu  # ← FIX: assign the computed pixel to val for publishing
 
             self.get_logger().debug(
                 f'[step 4] projection fu_raw={fu_raw:.1f}→fu={fu}  '
-                f'fv_raw={fv_raw:.1f}→fv={fv}  ball_r={ball_size}px  '
+                # f'fv_raw={fv_raw:.1f}→fv={fv}  ball_r={ball_size}px  '
                 f'direction=FRONT'
             )
 
             # Filled circle
             # cv2.circle(canvas, (fu, fv), ball_size, 255, -1)
             # Vertical line through circle center (full canvas height)
-            cv2.line(canvas, (fu, 0), (fu, H - 1), 180, 1)
+            # cv2.line(canvas, (fu, 0), (fu, H - 1), 180, 1)
 
         else:
-            # Waypoint is behind — publish a blank canvas and stop
+            # Waypoint is behind
             self.get_logger().debug(
-                f'[step 4] direction=REAR (nz={nz:.3f} ≤ 0) — publishing blank frame'
+                f'[step 4] direction=REAR (nz={nz:.3f} ≤ 0) — skipping frame'
             )
-            blank = np.zeros((H, W), dtype=np.uint8)
-            img_msg = Image()
-            img_msg.header = Header()
-            img_msg.header.stamp = self.get_clock().now().to_msg()
-            img_msg.header.frame_id = 'bionic_frame'
-            img_msg.height = H
-            img_msg.width = W
-            img_msg.encoding = 'mono8'
-            img_msg.is_bigendian = False
-            img_msg.step = W
-            img_msg.data = blank.tobytes()
-            self.frame_pub.publish(img_msg)
-            self.frame_count += 1
-            return
+            val = -1
 
-        # --- Publish as ROS Image message ---
-        img_msg = Image()
-        img_msg.header = Header()
-        img_msg.header.stamp = self.get_clock().now().to_msg()
-        img_msg.header.frame_id = 'bionic_frame'
-        img_msg.height = H
-        img_msg.width = W
-        img_msg.encoding = 'mono8'
-        img_msg.is_bigendian = False
-        img_msg.step = W               # 1 byte per pixel × W columns
-        img_msg.data = canvas.tobytes()
-
-        self.frame_pub.publish(img_msg)
+        # --- Publish as ROS Int32 message ---
+        msg = Int32()
+        msg.data = val
+        self.frame_pub.publish(msg)
 
         self.frame_count += 1
         if self.frame_count % 10 == 0:
             self.get_logger().info(
                 f'[summary] frame=#{self.frame_count}  '
                 f'user=({ux:.2f},{uy:.2f})  yaw={math.degrees(user_yaw):.1f}°  '
-                f'wp_rel=({nx:.2f},{nz:.2f})  pixel=({fu},{fv})'
+                f'wp_rel=({nx:.2f},{nz:.2f})  pixel_x={val}'
             )
 
 

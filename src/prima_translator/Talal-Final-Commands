@@ -1,8 +1,9 @@
+
 # TERMINAL 1
 # Web Streamer Installation
 # Inside WS
 % apt-get update && apt-get install -y ros-humble-web-video-server
-
+xhost +local:docker
 % source /opt/ros/humble/setup.bash && source /ros2_ws/install/setup.bash
 
 ros2 run prima_translator percept_streamer_node \
@@ -15,7 +16,15 @@ ros2 run prima_translator percept_streamer_node \
 % ros2 run web_video_server web_video_server
 
 # TERMINAL 3
-python3 -m http.server 8081
+in prima_translator folder
+python -m http.server 8000
 
 # TERMINAL 4
  run system
+
+ ros2 launch prima_conventional edge_pipeline.launch.py	
+ 
+ ip addr	
+inet 172.23.248.118/24 brd 172
+
+

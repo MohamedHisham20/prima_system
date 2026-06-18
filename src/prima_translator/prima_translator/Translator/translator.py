@@ -1,4 +1,4 @@
-﻿import json
+import json
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -59,22 +59,20 @@ class SceneTranslator:
     def translate(
         self,
         detections: List[Dict[str, Any]],
-        depth_numpy: np.ndarray,
         centerline: Optional[List[List[int]]] = None,
         image_size: Optional[Tuple[int, int]] = None,
         t_min: Optional[float] = None,
         k_min: Optional[int] = None,
         k_max: Optional[int] = None,
-        depth_threshold: float = 0.0,
-        depth_threshold_mode: str = "fallback",
         fov_ratio: Tuple[float, float] = (1.0, 1.0),
     ) -> Dict[str, Any]:
-        """Enrich detections and produce the final object list for painting."""
-        depth_plane = self.depth_analyzer._to_depth_plane(depth_numpy)
-        source_h, source_w = depth_plane.shape[:2]
+        """Enrich detections and produce the final object list for painting.
 
-        if image_size:
-            source_w, source_h = int(image_size[0]), int(image_size[1])
+        Depth is sourced exclusively from each detection's ``depth_m`` field
+        (set by the YOLO detector).  No depth image array is used.
+        """
+        # Source image dimensions always come from the YOLO payload.
+        source_w, source_h = (int(image_size[0]), int(image_size[1])) if image_size else (640, 400)
 
         current_t_min = self.scene_selector.t_min
         current_k_min = self.scene_selector.k_min
@@ -95,8 +93,17 @@ class SceneTranslator:
             class_name = str(detection.get("class", "unknown"))
             confidence = float(detection.get("confidence", 0.5))
 
-            depth_pixel = self.depth_analyzer._median_depth_in_bbox(depth_plane, bbox)
-            proximity = float(np.clip(depth_pixel / 255.0, 0.0, 1.0))
+            depth_m = detection.get("depth_m")
+            if depth_m is not None:
+                # Direct scaling from YOLO depth (meters):
+                # 0 m → proximity 1.0, 5 m → proximity 0.0
+                proximity = float(np.clip(1.0 - (float(depth_m) / 5.0), 0.0, 1.0))
+                depth_pixel = float(depth_m) * 1000.0
+            else:
+                # No depth_m available — use neutral defaults.
+                depth_pixel = 2000.0
+                proximity = 0.5
+
             class_weight = float(self.scene_selector.semantic_priority.get(class_name.lower(), 1.0))
 
             x, y, bw, bh = [int(v) for v in bbox]
@@ -110,6 +117,9 @@ class SceneTranslator:
                 "depth_pixel": depth_pixel,
                 "proximity": proximity,
                 "class_weight": class_weight,
+                # Velocity from DeepSORT (None when tracker is disabled)
+                "speed_m_s": detection.get("speed_m_s"),
+                "velocity_2d": detection.get("velocity_2d"),
             }
 
             shape_def = self.mapper.resolve_shape(class_name)
@@ -125,7 +135,7 @@ class SceneTranslator:
             obj["centroid_128"] = list(scaled_centroid) if scaled_centroid else None
             enriched.append(obj)
 
-        selected = self.scene_selector.select(enriched, depth_threshold, depth_threshold_mode)
+        selected = self.scene_selector.select(enriched)
 
         freepath_ball = self.mapper.build_freepath_ball(centerline, crop_bounds)
 
@@ -139,8 +149,6 @@ class SceneTranslator:
                 "T_min": float(self.scene_selector.t_min),
                 "K_min": int(self.scene_selector.k_min),
                 "K_max": int(self.scene_selector.k_max),
-                "depth_threshold": float(depth_threshold),
-                "depth_threshold_mode": depth_threshold_mode,
             },
         }
 

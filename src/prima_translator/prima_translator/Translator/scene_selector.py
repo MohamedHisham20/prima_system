@@ -12,42 +12,49 @@ class SceneSelector:
         self.k_max = int(k_max)
 
     def _score(self, obj: Dict[str, Any]) -> float:
-        proximity = float(obj.get("proximity", 0.0))
+        proximity    = float(obj.get("proximity",    0.0))
         class_weight = float(obj.get("class_weight", 1.0))
-        confidence = float(obj.get("confidence", 0.5))
+        confidence   = float(obj.get("confidence",   0.5))
+        speed_m_s    = obj.get("speed_m_s")  # float | None
 
-        w_dist = float(self.weights.get("dist", 0.7))
-        w_sem = float(self.weights.get("sem", 0.2))
-        w_conf = float(self.weights.get("conf", 0.1))
+        w_dist = float(self.weights.get("dist", 0.55))
+        w_sem  = float(self.weights.get("sem",  0.25))
+        w_conf = float(self.weights.get("conf", 0.10))
+        w_vel  = float(self.weights.get("vel",  0.10))
+
+        # Normalise velocity: 0 m/s → 0.0, vel_max m/s → 1.0.
+        # Falls back to 0.0 when tracking is disabled (speed_m_s is None).
+        vel_max = float(self.weights.get("vel_max_m_s", 5.0))
+        if speed_m_s is not None and vel_max > 0:
+            velocity_norm = float(np.clip(float(speed_m_s) / vel_max, 0.0, 1.0))
+        else:
+            velocity_norm = 0.0
 
         max_sem = max([1.0] + [float(v) for v in self.semantic_priority.values()])
         semantic_norm = class_weight / max_sem
 
-        denom = max(1e-6, w_dist + w_sem + w_conf)
-        score = (w_dist * proximity + w_sem * semantic_norm + w_conf * confidence) / denom
+        denom = max(1e-6, w_dist + w_sem + w_conf + w_vel)
+        score = (
+            w_dist * proximity
+            + w_sem  * semantic_norm
+            + w_conf * confidence
+            + w_vel  * velocity_norm
+        ) / denom
         return float(np.clip(score, 0.0, 1.0))
 
-    def select(self, enriched: List[Dict[str, Any]], depth_threshold: float = 0.0, depth_threshold_mode: str = "fallback") -> List[Dict[str, Any]]:
+    def select(self, enriched: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
         for obj in enriched:
             obj["score"] = self._score(obj)
-        
+
         enriched.sort(key=lambda o: o["score"], reverse=True)
 
-        if depth_threshold > 0.0:
-            depth_filtered = [o for o in enriched if o["proximity"] >= depth_threshold]
-            if len(depth_filtered) < self.k_min and depth_threshold_mode == "fallback":
-                depth_filtered = enriched[:self.k_min]
-            enriched_for_selection = depth_filtered
-        else:
-            enriched_for_selection = enriched
-
-        selected = [o for o in enriched_for_selection if o["score"] >= self.t_min]
+        selected = [o for o in enriched if o["score"] >= self.t_min]
         selected = [o for o in selected if o.get("bbox_128") is not None and o.get("centroid_128") is not None]
 
         if len(selected) > self.k_max:
             selected = selected[:self.k_max]
         if len(selected) < self.k_min:
-            fallback = [o for o in enriched_for_selection if o.get("bbox_128") is not None and o.get("centroid_128") is not None]
+            fallback = [o for o in enriched if o.get("bbox_128") is not None and o.get("centroid_128") is not None]
             selected = fallback[:self.k_min]
-            
+
         return selected

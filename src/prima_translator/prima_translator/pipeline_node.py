@@ -10,17 +10,16 @@ Purpose : Full end-to-end phosphene pipeline wired to the **real robot**
     │  prima_cv / YoloDetectorNode                                    │
     │    /yolo/detections  std_msgs/String (JSON)                     │
     │    bbox: [x1, y1, x2, y2]  in RGB image pixels                 │
+    │    depth_m: float  (metres, per detection)                      │
     │                        │                                        │
-    │  prima_navigation / Nav2                                        │
-    │    /plan  nav_msgs/Path  (map frame, metres)                    │
-    │                        │                                        │
-    │  prima_perception / OAK-D driver                                │
-    │    /oak/stereo/image_raw  sensor_msgs/Image  (16UC1 depth mm)   │
+    │  prima_navigation / BionicProjectionNode                        │
+    │    /bionic_frame  std_msgs/Int32  (horizontal pixel coord)      │
     │                        │                                        │
     │                        ▼                                        │
     │  PhosphenePipelineNode  [THIS NODE]                             │
     │    • parses YOLO JSON, converts XYXY→[x,y,w,h]                 │
-    │    • projects Nav2 map-frame path → image pixel proxy            │
+    │    • depth comes from YOLO depth_m only (no depth camera)       │
+    │    • freepath ball position driven by /bionic_frame only        │
     │    → Layer 4  SceneTranslator                                   │
     │    → Layer 5  Painter  (128×128 canvas)                        │
     │    → pulse2percept simulation (ScoreboardModel)                 │
@@ -32,9 +31,13 @@ Purpose : Full end-to-end phosphene pipeline wired to the **real robot**
     └─────────────────────────────────────────────────────────────────┘
 
 Subscribes:
-    /yolo/detections        std_msgs/String         – YOLO JSON (prima_cv)
-    /plan                   nav_msgs/Path           – Nav2 global path (metres)
-    /oak/stereo/image_raw   sensor_msgs/Image       – OAK-D depth (16UC1, mm)
+    /yolo/detections            std_msgs/String  – YOLO JSON (prima_cv)
+    /bionic_frame               std_msgs/Int32   – horizontal pixel for freepath ball
+    /deepsort/tracked_objects   std_msgs/String  – DeepSORT track JSON (optional).
+                                                   Subscribe is always created; if
+                                                   YOLO's enable_tracking=False nothing
+                                                   publishes here and the cache stays
+                                                   empty → velocity term → 0.0.
 
 Publishes:
     /phosphene/canvas       sensor_msgs/Image  mono8  – geometric 128×128
@@ -44,45 +47,29 @@ Parameters:
     painter.padding          (bool,  default True)   – ring around freepath ball
     painter.flashing         (bool,  default False)  – flash the freepath ball
     painter.flash_period     (int,   default 30)     – frames per flash cycle
-    path_scale_px_per_m      (float, default 80.0)   – metres → pixels scale for
-                                                       the Nav2 path projection.
-                                                       Tune so the path fits the
-                                                       depth image at your typical
-                                                       corridor / street width.
-
-Nav2 Path Projection
-────────────────────
-Nav2 publishes /plan in the *map* frame (absolute metres).  The Painter expects
-pixel coordinates on the depth image plane.  We convert them as follows without
-needing any TF lookup:
-
-  1. Use the first path pose as the robot's current position proxy.
-  2. Compute each path point relative to that origin.
-  3. Estimate the robot's forward heading from the direction of the first two
-     path waypoints.
-  4. Rotate all relative vectors into a camera-aligned frame:
-       forward (robot X)  →  image Y  (high Y = close to robot = bottom of image)
-       lateral (robot Y)  →  image X  (centred on image midpoint)
-  5. Scale by path_scale_px_per_m, clip to the image bounds.
+    tracks_topic             (str,   default '/deepsort/tracked_objects')
+                                                     – override if your tracker
+                                                       publishes on a different topic.
 
 Notes:
     • Single-threaded executor → no mutex needed for state caches.
     • pulse2percept ScoreboardModel is built once at startup (expensive).
     • No temporal model is used (spatial-only percept, single static frame).
+    • Depth is sourced exclusively from YOLO depth_m field.
+    • Freepath ball is positioned exclusively by /bionic_frame.
+    • Velocity (speed_m_s) is merged from DeepSORT tracks when available.
+      When tracking is disabled the velocity score term is 0.0 (no effect).
 """
 
 import json
-import math
 
 import rclpy
 from rclpy.node import Node
-from rclpy.qos import qos_profile_sensor_data
 import numpy as np
 
 # ── ROS 2 messages ────────────────────────────────────────────────────────────
 from sensor_msgs.msg import Image
-from std_msgs.msg import String
-from nav_msgs.msg import Path
+from std_msgs.msg import String, Int32
 from cv_bridge import CvBridge
 
 # ── Layer 4 & 5 architectural components ─────────────────────────────────────
@@ -134,13 +121,6 @@ class PhosphenePipelineNode(Node):
         )
         self.bridge = CvBridge()
 
-        # ── Nav2 path projection scale ────────────────────────────────────────
-        # Controls how many pixels correspond to one metre of real-world path.
-        # Default 80 px/m → a 640 px-wide image covers 8 m laterally.
-        # Tune this parameter live with:
-        #   ros2 param set /phosphene_pipeline_node path_scale_px_per_m 100.0
-        self.declare_parameter("path_scale_px_per_m", 80.0)
-
         # ── pulse2percept setup ───────────────────────────────────────────────
         self.get_logger().info("🧠 Building pulse2percept ScoreboardModel…")
         self.implant = PRIMA(x=0, y=0, z=300)
@@ -160,13 +140,15 @@ class PhosphenePipelineNode(Node):
         # ── Asynchronous state caches ─────────────────────────────────────────
         #   Safe without locks — rclpy.spin() is single-threaded.
         self.latest_detections: list = []       # list[dict] with [x,y,w,h] bbox
-        self.latest_centerline: list = []       # list[[px_x, px_y]] in image space
         self.latest_image_wh:   tuple = (640, 400)  # YOLO source image size
                                                     # (updated from JSON payload)
+        self.latest_bionic_x: int = -1          # Horizontal pixel from /bionic_frame
+        self.latest_tracks:   list = []         # DeepSORT track dicts (may be empty
+                                                # when enable_tracking=False in YOLO)
 
         # ── Subscribers ───────────────────────────────────────────────────────
 
-        # YOLO detections from prima_cv (std_msgs/String JSON, NOT Detection2DArray)
+        # YOLO detections from prima_cv (std_msgs/String JSON)
         self.create_subscription(
             String,
             '/yolo/detections',
@@ -174,24 +156,24 @@ class PhosphenePipelineNode(Node):
             10,
         )
 
-        # Nav2 global path (map frame, metres)
+        # Bionic frame projection (horizontal pixel coordinate) — drives freepath ball
         self.create_subscription(
-            Path,
-            '/plan',
-            self._freepath_callback,
+            Int32,
+            '/bionic_frame',
+            self._bionic_frame_callback,
             10,
         )
 
-        # OAK-D stereo depth image — drives the main pipeline loop.
-        # [QoS Fix]: Depth cameras (like OAK-D) typically publish using a 'Best Effort' QoS policy
-        # for high-bandwidth sensor data. If we subscribe using a 'Reliable' policy (e.g. depth=10),
-        # ROS 2 will consider the QoS incompatible and silently drop all messages.
-        # We use `qos_profile_sensor_data` here to ensure we correctly match the publisher's Best Effort QoS.
+        # DeepSORT tracks — always subscribed; silent when YOLO tracking is off.
+        # Topic is configurable via ROS 2 parameter in case the tracker publishes
+        # on a different name.
+        self.declare_parameter("tracks_topic", "/deepsort/tracked_objects")
+        tracks_topic = str(self.get_parameter("tracks_topic").value)
         self.create_subscription(
-            Image,
-            '/oak/stereo/image_raw',
-            self._depth_callback,
-            qos_profile_sensor_data,
+            String,
+            tracks_topic,
+            self._tracks_callback,
+            10,
         )
 
         # ── Publishers ────────────────────────────────────────────────────────
@@ -204,11 +186,48 @@ class PhosphenePipelineNode(Node):
 
         self.get_logger().info(
             "✅ Pipeline ready.\n"
-            "   Subscribing : /yolo/detections | /plan | /oak/stereo/image_raw\n"
+            f"   Subscribing : /yolo/detections | /bionic_frame | {tracks_topic}\n"
             "   Publishing  : /phosphene/canvas | /phosphene/percept"
         )
 
     # ── Subscriber callbacks ───────────────────────────────────────────────────
+
+    def _bionic_frame_callback(self, msg: Int32) -> None:
+        """Cache the latest horizontal projection coordinate."""
+        self.latest_bionic_x = msg.data
+
+    def _tracks_callback(self, msg: String) -> None:
+        """
+        Cache the latest DeepSORT track list.
+
+        Track JSON format (published by prima_cv when enable_tracking=True):
+            {
+              "tracks": [
+                {
+                  "track_id":    int,
+                  "label":       str,
+                  "confidence":  float,
+                  "bbox":        [x1, y1, x2, y2],   ← XYXY pixel coords
+                  "speed_m_s":   float | absent,     ← 3-D speed (needs depth)
+                  "velocity_2d": {"vx_px": float, "vy_px": float},
+                  ...
+                }
+              ]
+            }
+
+        When YOLO's enable_tracking parameter is False, nothing publishes on
+        this topic and latest_tracks stays [] — the velocity score term
+        is 0.0 in that case (transparent fall-through).
+        """
+        try:
+            payload = json.loads(msg.data)
+        except (json.JSONDecodeError, ValueError) as exc:
+            self.get_logger().warn(
+                f"Invalid DeepSORT JSON: {exc}",
+                throttle_duration_sec=5.0,
+            )
+            return
+        self.latest_tracks = payload.get("tracks", [])
 
     def _detections_callback(self, msg: String) -> None:
         """
@@ -262,143 +281,147 @@ class PhosphenePipelineNode(Node):
             if w <= 0 or h <= 0:
                 continue
 
+            # Extract depth_m if available from YOLO JSON
+            depth_m = raw.get("depth_m")
+            if depth_m is not None:
+                depth_m = float(depth_m)
+
             formatted.append({
                 "class":      label,
                 "confidence": float(raw.get("confidence", 0.0)),
                 # Convert XYXY → [x, y, w, h] (top-left + size)
                 "bbox":       [int(x1), int(y1), int(w), int(h)],
+                "depth_m":    depth_m,
             })
 
         self.latest_detections = formatted
 
-    def _freepath_callback(self, msg: Path) -> None:
+        # Trigger pipeline execution directly from YOLO detections
+        self._execute_pipeline()
+
+    def _execute_pipeline(self) -> None:
         """
-        Project a Nav2 map-frame path (metres) into image pixel coordinates.
-
-        Nav2 publishes /plan in the *map* frame with absolute coordinates in
-        metres.  The SceneTranslator Mapper expects pixel coordinates on the
-        depth image plane.  We convert them without a TF lookup by:
-
-          1. Origin  = first path pose (proxy for robot's current position).
-          2. Heading = direction from first → second waypoint (if available).
-          3. Rotate  each point into a camera-aligned frame:
-               robot-forward (along heading)  →  image Y  (inverted: far=top)
-               robot-lateral (perpendicular)  →  image X  (centred)
-          4. Scale by path_scale_px_per_m and offset to image centre.
-
-        The resulting pixel list is clipped to the depth image dimensions
-        read from the most recent depth frame (latest_image_wh, updated in
-        _depth_callback).  Points outside the image are discarded — the Mapper
-        already handles this and will simply not draw a ball if none remain.
-        """
-        poses = msg.poses
-        if not poses:
-            self.latest_centerline = []
-            return
-
-        # ── 1. Origin: first path pose as robot position proxy ────────────────
-        ox = poses[0].pose.position.x
-        oy = poses[0].pose.position.y
-
-        # ── 2. Robot heading from first two waypoints ─────────────────────────
-        if len(poses) > 1:
-            dx = poses[1].pose.position.x - ox
-            dy = poses[1].pose.position.y - oy
-            heading = math.atan2(dy, dx)
-        else:
-            heading = 0.0
-
-        cos_h = math.cos(heading)
-        sin_h = math.sin(heading)
-
-        # ── 3. Scale factor (metres → pixels) ─────────────────────────────────
-        scale = float(self.get_parameter("path_scale_px_per_m").value)
-
-        # Image dimensions from the most recent depth frame (or YOLO image as
-        # fallback — the Mapper normalises both to the same 128×128 target).
-        img_w, img_h = self.latest_image_wh
-
-        # ── 4. Project each path pose ─────────────────────────────────────────
-        pixel_path = []
-        for ps in poses:
-            # Vector from robot to this waypoint in map frame
-            rx = ps.pose.position.x - ox
-            ry = ps.pose.position.y - oy
-
-            # Rotate into camera-aligned frame
-            forward = cos_h * rx + sin_h * ry   # along robot heading
-            lateral = -sin_h * rx + cos_h * ry  # perpendicular to heading
-
-            # Map to image pixels
-            #   lateral  → X: centred on image midpoint
-            #   forward  → Y: inverted (forward = up = smaller Y = top of image)
-            px = int(img_w / 2.0 + lateral * scale)
-            py = int(img_h       - forward * scale)  # robot at bottom
-
-            pixel_path.append([px, py])
-
-        self.latest_centerline = pixel_path
-
-    def _depth_callback(self, msg: Image) -> None:
-        """
-        Main pipeline – triggered by every OAK-D stereo depth frame.
-
-        Steps:
-            1. Decode depth image  → numpy (H, W)
-            2. Update image_size from the actual depth frame dimensions
-               (depth and RGB may have different resolutions; YOLO detections
-                are in RGB space but the image_size passed to the Translator
-                is the YOLO source size so bboxes scale correctly).
-            3. SceneTranslator     → enriched & filtered object list
-            4. Painter             → 128×128 uint8 geometric canvas
-            5. Publish canvas      → /phosphene/canvas
-            6. pulse2percept sim   → phosphene frame
-            7. Publish percept     → /phosphene/percept
+        Execute the Phosphene Pipeline using the latest cached data.
+        Triggered on every YOLO detection message.
         """
         try:
-            # 1. ROS Image → numpy depth array (H, W), preserve encoding
-            depth_numpy = self.bridge.imgmsg_to_cv2(
-                msg, desired_encoding='passthrough'
-            )
-
-            # 2. Pass YOLO image size (not depth image size) so the Mapper
-            #    scales YOLO bboxes correctly.  The depth image dimensions are
-            #    used only as a fallback when no YOLO data has arrived yet.
-            image_size = self.latest_image_wh   # (W, H) from /yolo/detections
+            image_size = self.latest_image_wh
 
             # Re-read painter params every frame so `ros2 param set` takes effect.
             self.painter.flashing     = bool(self.get_parameter('painter.flashing').value)
             self.painter.flash_period = max(2, int(self.get_parameter('painter.flash_period').value))
             self.painter.padding      = bool(self.get_parameter('painter.padding').value)
 
-            # 3. Layer 4: SceneTranslator
+            # Layer 4: SceneTranslator
+            # Merge velocity from DeepSORT tracks (no-op when tracking is off).
+            # centerline=[] because freepath ball is driven by /bionic_frame, not Nav2.
+            detections_with_vel = self._merge_velocity(
+                list(self.latest_detections),
+                self.latest_tracks,
+            )
             translation_result = self.translator.translate(
-                detections  = self.latest_detections,
-                depth_numpy = depth_numpy,
-                centerline  = self.latest_centerline,
+                detections  = detections_with_vel,
+                centerline  = [],
                 image_size  = image_size,
             )
 
-            # 4. Layer 5: Painter → grayscale canvas (128, 128) uint8
+            # Layer 5: Painter → grayscale canvas (128×128) uint8
+            # Build freepath ball from bionic_frame only.
+            # If no valid bionic_frame yet, no ball is drawn.
+            freepath_ball = None
+            if self.latest_bionic_x >= 0:
+                freepath_ball = {
+                    "center": [self.latest_bionic_x, 120],
+                    "radius": 8,
+                }
+
             canvas = self.painter.paint(
                 selected_objects = translation_result['selected_objects'],
-                freepath_ball    = translation_result.get('freepath_ball'),
+                freepath_ball    = freepath_ball,
             )
 
-            # 5. Publish raw geometric canvas
-            self._publish_mono8(canvas, msg, self.canvas_pub)
+            # Guard: canvas must be a valid non-empty uint8 array
+            if canvas is None or canvas.size == 0:
+                self.get_logger().warn(
+                    "Painter returned empty canvas — skipping publish.",
+                    throttle_duration_sec=2.0,
+                )
+                return
 
-            # 6. pulse2percept simulation (spatial-only, no temporal model)
+            # Publish raw geometric canvas (no timestamp header)
+            self._publish_mono8(canvas, self.canvas_pub)
+
+            # pulse2percept simulation (spatial-only, no temporal model)
             phosphene = self._run_p2p(canvas)
 
-            # 7. Publish simulated phosphene percept
-            self._publish_mono8(phosphene, msg, self.phosphene_pub)
+            if phosphene is None or phosphene.size == 0:
+                self.get_logger().warn(
+                    "p2p returned empty percept — skipping publish.",
+                    throttle_duration_sec=2.0,
+                )
+                return
+
+            # Publish simulated phosphene percept
+            self._publish_mono8(phosphene, self.phosphene_pub)
 
         except Exception as exc:
-            self.get_logger().error(
-                f"Pipeline error: {exc}",
-                throttle_duration_sec=2.0,
-            )
+            self.get_logger().error(f"Pipeline error: {exc}", throttle_duration_sec=2.0)
+
+
+    # ── Velocity merge helpers ────────────────────────────────────────────────
+
+    @staticmethod
+    def _bbox_iou(xywh: list, xyxy: list) -> float:
+        """
+        IOU between a detection [x, y, w, h] and a track [x1, y1, x2, y2] box.
+        Both are in the same image pixel space.
+        """
+        x1a, y1a = xywh[0], xywh[1]
+        x2a, y2a = xywh[0] + xywh[2], xywh[1] + xywh[3]
+        x1b, y1b, x2b, y2b = xyxy[0], xyxy[1], xyxy[2], xyxy[3]
+        ix1 = max(x1a, x1b); iy1 = max(y1a, y1b)
+        ix2 = min(x2a, x2b); iy2 = min(y2a, y2b)
+        inter = max(0, ix2 - ix1) * max(0, iy2 - iy1)
+        if inter == 0:
+            return 0.0
+        area_a = xywh[2] * xywh[3]
+        area_b = max(0, x2b - x1b) * max(0, y2b - y1b)
+        union = area_a + area_b - inter
+        return inter / union if union > 0 else 0.0
+
+    def _merge_velocity(self, detections: list, tracks: list) -> list:
+        """
+        Match each detection to the closest DeepSORT track (by IOU ≥ 0.2)
+        and copy ``speed_m_s`` and ``velocity_2d`` into the detection dict.
+
+        When ``tracks`` is empty (tracker disabled or not yet received) the
+        detections are returned unchanged — speed_m_s will be absent and
+        the SceneSelector will score velocity as 0.0.
+        """
+        if not tracks:
+            return detections
+
+        for det in detections:
+            best_iou = 0.2          # minimum threshold to accept a match
+            best_trk = None
+            for trk in tracks:
+                trk_bbox = trk.get("bbox")
+                if not trk_bbox or len(trk_bbox) != 4:
+                    continue
+                iou = self._bbox_iou(det["bbox"], trk_bbox)
+                if iou > best_iou:
+                    best_iou = iou
+                    best_trk = trk
+
+            if best_trk is not None:
+                speed = best_trk.get("speed_m_s")       # float | None
+                vel2d = best_trk.get("velocity_2d")     # dict  | None
+                if speed is not None:
+                    det["speed_m_s"]   = float(speed)
+                if vel2d is not None:
+                    det["velocity_2d"] = vel2d
+
+        return detections
 
     # ── pulse2percept simulation ───────────────────────────────────────────────
 
@@ -434,12 +457,10 @@ class PhosphenePipelineNode(Node):
     def _publish_mono8(
         self,
         image: np.ndarray,
-        ref_msg: Image,
         publisher,
     ) -> None:
         """Publish a 2-D uint8 numpy array as a mono8 ROS Image."""
         out_msg = self.bridge.cv2_to_imgmsg(image, encoding='mono8')
-        out_msg.header = ref_msg.header   # keep timestamps synchronised
         publisher.publish(out_msg)
 
 

@@ -59,8 +59,8 @@ def generate_launch_description() -> LaunchDescription:
     bringup_share     = FindPackageShare("prima_bringup")
     perception_share  = FindPackageShare("prima_perception")
     navigation_share  = FindPackageShare("prima_navigation")
-    cv_share = FindPackageShare("prima_cv")
-    translator_share = FindPackageShare("prima_translator")
+    cv_share          = FindPackageShare("prima_cv")
+    translator_share  = FindPackageShare("prima_translator")
 
     rviz_config = PathJoinSubstitution([bringup_share, "rviz", "prima.rviz"])
 
@@ -174,6 +174,9 @@ def generate_launch_description() -> LaunchDescription:
             LogInfo(msg="[system.launch] ✅ pipeline.launch.py loaded (25s delay)"),
         ],
     )
+
+    # =====================================================================
+ 
 
     # ─── Banner ─────────────────────────────────────────────────────────
     banner = LogInfo(

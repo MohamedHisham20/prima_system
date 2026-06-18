@@ -1,0 +1,31 @@
+<?xml version="1.0"?>
+<?xml-model href="http://download.ros.org/schema/package_format3.xsd" schematypens="http://www.w3.org/2001/XMLSchema"?>
+<package format="3">
+  <name>prima_conventional</name>
+  <version>0.1.0</version>
+  <description>
+    Conventional (edge-detection) phosphene pipeline for PRIMA.
+    Subscribes to the OAK-D RGB stream, applies FoV cropping and Canny
+    edge detection, then runs pulse2percept ImageStimulus + ScoreboardModel
+    to produce a phosphene percept — no YOLO, no translator required.
+  </description>
+
+  <maintainer email="prima-team@example.com">PRIMA Team</maintainer>
+  <license>Apache-2.0</license>
+
+  <depend>rclpy</depend>
+  <depend>sensor_msgs</depend>
+  <depend>cv_bridge</depend>
+
+  <exec_depend>python3-opencv</exec_depend>
+  <exec_depend>python3-numpy</exec_depend>
+
+  <test_depend>ament_copyright</test_depend>
+  <test_depend>ament_flake8</test_depend>
+  <test_depend>ament_pep257</test_depend>
+  <test_depend>python3-pytest</test_depend>
+
+  <export>
+    <build_type>ament_python</build_type>
+  </export>
+</package>

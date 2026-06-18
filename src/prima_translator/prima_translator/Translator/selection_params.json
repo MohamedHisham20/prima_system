@@ -1,8 +1,10 @@
 {
   "weights": {
-    "dist": 0.6,
-    "sem": 0.3,
-    "conf": 0.1
+    "dist": 0.55,
+    "sem": 0.25,
+    "conf": 0.10,
+    "vel": 0.10,
+    "vel_max_m_s": 5.0
   },
   "semantic_priority": {
     "person": 1.0,
@@ -15,8 +17,11 @@
     "pole": 0.45
   },
   "K_min": 1,
-  "K_max": 5,
+  "K_max": 2,
   "T_min": 0.3,
   "freepath_ball_radius": 6,
-  "canvas_size": [128, 128]
+  "canvas_size": [
+    128,
+    128
+  ]
 }
