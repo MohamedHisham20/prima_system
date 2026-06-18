@@ -189,11 +189,17 @@ class PhosphenePipelineNode(Node):
         self.phosphene_pub = self.create_publisher(
             Image, '/phosphene/percept', 10
         )
+        # Pipeline log topic — tail in a separate terminal:
+        #   ros2 topic echo /prima/pipeline_log
+        self.pipeline_log_pub = self.create_publisher(
+            String, '/prima/pipeline_log', 10
+        )
 
         self.get_logger().info(
             "✅ Pipeline ready.\n"
             f"   Subscribing : /yolo/detections | /bionic_frame | {tracks_topic}\n"
-            "   Publishing  : /phosphene/canvas | /phosphene/percept"
+            "   Publishing  : /phosphene/canvas | /phosphene/percept\n"
+            "   Log topic   : /prima/pipeline_log  (ros2 topic echo /prima/pipeline_log)"
         )
 
     # ── Subscriber callbacks ───────────────────────────────────────────────────
@@ -380,7 +386,12 @@ class PhosphenePipelineNode(Node):
         except Exception as exc:
             self._log.error("Pipeline error: %s", exc, exc_info=True)
         finally:
-            tracker.report()
+            summary = tracker.report_str()
+            tracker.report()  # log to file
+            # Publish to /prima/pipeline_log so it's visible in a separate terminal
+            log_msg = String()
+            log_msg.data = summary
+            self.pipeline_log_pub.publish(log_msg)
 
 
     # ── Velocity merge helpers ────────────────────────────────────────────────

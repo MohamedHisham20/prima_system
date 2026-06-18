@@ -184,18 +184,21 @@ class PerformanceTracker:
             elapsed_ms = (time.perf_counter() - t0) * 1_000
             self._stages.append((name, elapsed_ms))
 
-    def report(self) -> None:
+    def report_str(self) -> str:
+        """Return the cycle summary as a plain string (without logging it)."""
         total_ms = (time.perf_counter() - self._cycle_t0) * 1_000
         if not self._stages:
-            self._log.debug("[CYCLE] total %.3f ms  (no stages recorded)", total_ms)
-            return
-
+            return f"[CYCLE] total {total_ms:.3f} ms  (no stages recorded)"
         lines = ["[CYCLE SUMMARY]"]
         for name, ms in self._stages:
             pct = (ms / total_ms * 100) if total_ms > 0 else 0.0
             lines.append(f"  {name:<40s}  {ms:8.3f} ms  ({pct:5.1f}%)")
         lines.append(f"  {'TOTAL':<40s}  {total_ms:8.3f} ms  (100.0%)")
-        self._log.debug("\n".join(lines))
+        return "\n".join(lines)
+
+    def report(self) -> None:
+        summary = self.report_str()
+        self._log.debug("%s", summary)
 
 
 # ── Convenience: log the full log-file path at import time ────────────────────
