@@ -2,16 +2,20 @@
 navigation.launch.py
 ──────────────────────────────────────────────────────────────────────────────
 Package : prima_navigation
-Purpose : Launch the Nav2 stack and the startup_goal_setter node.
+Purpose : Launch the Nav2 stack and AfterDawn navigation nodes.
 
 Expects that prima_perception is already running and producing:
   - /map, /odom, /scan, TF tree (map → odom → base_link → oak → …)
 
 Startup sequence:
   1. Nav2 navigation stack        (immediate)
-  2. startup_goal_setter          (delayed 7 s for Nav2 to fully activate)
+  2. bionic_projection            (immediate, toggle: enable_bionic)
+  3. startup_goal_setter          (delayed 20 s for Nav2 to fully activate)
+  4. actual_path_recorder         (delayed 22 s — starts after goal is sent,
+                                   toggle: enable_recorder)
 """
 
+from ast import main
 import launch
 import os
 
@@ -34,7 +38,8 @@ def generate_launch_description() -> LaunchDescription:
     nav2_params_file = PathJoinSubstitution(
         [nav_share, "config", "nav2_params.yaml"]
     )
-    enable_bionic_cfg = LaunchConfiguration('enable_bionic', default='true')
+    enable_bionic_cfg    = LaunchConfiguration('enable_bionic',    default='true')
+    enable_recorder_cfg  = LaunchConfiguration('enable_recorder',  default='true')
 
     # ── target_direction argument ─────────────────────────────────────────
     target_direction_arg = DeclareLaunchArgument(
@@ -98,13 +103,45 @@ def generate_launch_description() -> LaunchDescription:
         executable='bionic_projection',
         name='bionic_projection',
         output='screen',
-        condition=launch.conditions.IfCondition(enable_bionic_cfg)
+        condition=launch.conditions.IfCondition(enable_bionic_cfg),
     )
+
+    # =====================================================================
+    #  4. Actual Path Recorder
+    #     Delayed 22 s — 2 s after the goal setter fires at t=20 s.
+    #     This ensures recording starts only after the navigation goal has
+    #     been sent, so no dummy odometry data is captured during Nav2
+    #     initialisation.
+    # =====================================================================
+    actual_path_recorder_node = TimerAction(
+        period=22.0,
+        actions=[
+            Node(
+                package='prima_navigation',
+                executable='actual_path_recorder',
+                name='actual_path_recorder',
+                output='screen',
+                emulate_tty=True,
+                condition=launch.conditions.IfCondition(enable_recorder_cfg),
+                additional_env={
+                    'PYTHONUNBUFFERED': '1',
+                    'RCUTILS_LOGGING_USE_STDOUT': '1',
+                    'RCUTILS_LOGGING_BUFFERED_STREAM': '0',
+                },
+                parameters=[{
+                    'output_dir': '/ros2_ws/src/prima_navigation/prima_trajectories',
+                    'min_distance': 0.05,
+                }],
+            ),
+        ],
+    )
+
     return LaunchDescription([
         target_direction_arg,
         nav2_launch,
-        goal_setter,
         bionic_projection_node,
+        actual_path_recorder_node, # nouran
+        goal_setter,
     ])
 
 ###########################################################################################
@@ -202,3 +239,5 @@ def generate_launch_description() -> LaunchDescription:
 #         goal_setter,
 #         bionic_projection_node
 #     ])
+
+
