@@ -121,6 +121,6 @@ def generate_launch_description() -> LaunchDescription:
     return LaunchDescription([
         nav2_launch,
         bionic_projection_node,
-        actual_path_recorder_node,
+        actual_path_recorder_node, # nouran
         goal_setter,
     ])

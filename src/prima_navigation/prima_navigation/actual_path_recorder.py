@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-actual_path_recorder.py
+file actual_path_recorder.py
 =======================
 Subscribes to /odom (nav_msgs/Odometry) and streams the robot's actual
 executed trajectory directly to a beautifully formatted JSON file without
