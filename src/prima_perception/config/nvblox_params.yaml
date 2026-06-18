@@ -10,7 +10,7 @@ nvblox_node:
     esdf_2d: true
     esdf_slice_height: 0.5
     compute_esdf: true
-    compute_mesh: true
+    compute_mesh: false
 
     # Fix encoding — OAK-D publishes mm as 16UC1, nvblox needs meters
     depth_image_units_conversion_factor: 0.001
@@ -27,8 +27,8 @@ nvblox_node:
     use_tf_for_pose: true # nvblox reads pose from TF tree directly instead of pose topic
 
     integrate_depth_rate_hz: 15.0    # was 40, reduce to match realistic throughput
-    integrate_color_rate_hz: 5.0     # keep low
-    update_mesh_rate_hz: 2.0         # was 5, mesh is visualization only
+    #integrate_color_rate_hz: 5.0     # keep low
+    #update_mesh_rate_hz: 2.0         # was 5, mesh is visualization only
     update_esdf_rate_hz: 5.0         # keep for Nav2  
 
 

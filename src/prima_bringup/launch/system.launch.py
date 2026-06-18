@@ -200,11 +200,11 @@ def generate_launch_description() -> LaunchDescription:
         arg_use_yolo,
         arg_use_pipeline,
         banner,
+        system_logger_node,
         perception_launch,
         navigation_launch,
         # rviz2_node,
         rosbridge_node,
         yolo_launch,
         pipeline_launch,
-        system_logger_node,
     ])
