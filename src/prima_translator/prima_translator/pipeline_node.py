@@ -79,8 +79,10 @@ from prima_translator.Translator.painter import Painter
 # ── pulse2percept ─────────────────────────────────────────────────────────────
 import pulse2percept as p2p
 from pulse2percept.implants import PRIMA
-from pulse2percept.stimuli import ImageStimulus
-from pulse2percept.models import ScoreboardModel
+from prima_translator.optimized_p2p import TorchScoreboardModel, image_to_prima_percept
+import torch
+# from pulse2percept.stimuli import ImageStimulus
+# from pulse2percept.models import ScoreboardModel
 
 # ── Prima structured logger ───────────────────────────────────────────────────
 from prima_translator.prima_logger import get_logger, timed, PerformanceTracker
@@ -130,13 +132,16 @@ class PhosphenePipelineNode(Node):
         # ── pulse2percept setup ───────────────────────────────────────────────
         self.get_logger().info("🧠 Building pulse2percept ScoreboardModel…")
         self.implant = PRIMA(x=0, y=0, z=300)
-        self.model   = ScoreboardModel(
-            rho=50,
-            xrange=(-3.5, 3.5),
-            yrange=(-3.5, 3.5),
-            xystep=0.25,
-        )
-        self.model.build()
+        # self.model   = ScoreboardModel(
+        #     rho=50,
+        #     xrange=(-3.5, 3.5),
+        #     yrange=(-3.5, 3.5),
+        #     xystep=0.25,
+        # )
+        # self.model.build()
+        self.optimized_model = TorchScoreboardModel(xrange=(-3.5, 3.5), yrange=(-3.5, 3.5), rho=50,  xystep=0.25,)
+        self.optimized_model.build()
+
         self.get_logger().info(
             f"✅ ScoreboardModel built  "
             f"(p2p v{p2p.__version__}, implant: PRIMA 378-electrode, z=300µm, "
@@ -463,12 +468,18 @@ class PhosphenePipelineNode(Node):
                       [spatial only – no temporal model – single static frame]
                 → phosphene frame (H×W uint8, normalised to [0, 255])
         """
-        stim = ImageStimulus(canvas, as_gray=True)
-        self.implant.stim = stim
+        # stim = ImageStimulus(canvas, as_gray=True)
+        # self.implant.stim = stim
 
-        percept = self.model.predict_percept(self.implant)
+        # percept = self.model.predict_percept(self.implant)
 
-        frame = percept.data[..., 0]          # shape: (H, W), dtype: float
+        img_tensor = torch.tensor(canvas, dtype=torch.float32)
+        stim =image_to_prima_percept(img_tensor,self.implant)
+        percept = self.optimized_model._predict_spatial(self.implant.earray, stim)
+        percept_np= percept.detach().cpu().numpy()
+        frame=percept_np.reshape(29,29)
+
+        #frame = percept_np.data[..., 0]          # shape: (H, W), dtype: float
         frame = np.clip(frame, 0.0, None)
         max_val = frame.max()
         if max_val > 0:
