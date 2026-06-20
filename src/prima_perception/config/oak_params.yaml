@@ -20,7 +20,7 @@
 
     rgb:
       i_synced: false
-      i_fps: 10.0          # was 15 — YOLO at 10 Hz is sufficient
+      i_fps: 20.0          # was 15 — YOLO at 10 Hz is sufficient
       i_resolution: "400P"
 
     stereo:
@@ -47,4 +47,6 @@
       i_synced: true
 
     imu:
-      i_enable: false        # disable — SLAM not using IMU fusion
+      i_enable: false
+      # i_sync_method: 'LINEAR_INTERPOLATE_GYRO'
+      # i_message_type: 'IMU'
