@@ -92,7 +92,7 @@ def generate_launch_description() -> LaunchDescription:
     #  2. Navigation: Nav2 + Goal Setter (delayed 8 s for SLAM)
     # =====================================================================
     navigation_launch = TimerAction(
-        period=8.0,
+        period=20.0,
         actions=[
             IncludeLaunchDescription(
                 PythonLaunchDescriptionSource(
@@ -161,7 +161,7 @@ def generate_launch_description() -> LaunchDescription:
     #  pulse2percept.ScoreboardModel.build() allocates more memory.
     # =====================================================================
     pipeline_launch = TimerAction(
-        period=25.0,
+        period=50.0,
         actions=[
             IncludeLaunchDescription(
                 PythonLaunchDescriptionSource(

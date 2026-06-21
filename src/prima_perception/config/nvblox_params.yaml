@@ -3,7 +3,7 @@ nvblox_node:
 
     global_frame: map
     pose_frame: base_link
-    voxel_size: 0.08  #changed from 0.05 to reduce computational load
+    voxel_size: 0.05  
     max_back_projection_distance: 5.0
 
     # ESDF

@@ -85,7 +85,7 @@ controller_server:
     use_sim_time: false
     controller_frequency: 10.0 # How often (Hz) to output /cmd_vel. For a human, 10Hz to 20Hz is fine.
     min_x_velocity_threshold: 0.001 # If calculated speed is below this, output 0.0 to stop jitter.
-    min_y_velocity_threshold: 0.5   # Threshold for sidestepping (holonomic).
+    min_y_velocity_threshold: 0.001   # Threshold for sidestepping (holonomic).
     min_theta_velocity_threshold: 0.001 # Threshold for turning.
     failure_tolerance: 0.5 # Seconds to allow the controller to fail to find a valid path before triggering a recovery behavior.
     

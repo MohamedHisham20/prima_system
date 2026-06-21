@@ -79,8 +79,19 @@ class AfterDawnVisualizer(Node):
             return rel_x, rel_z
 
         # --- First-Person Perspective Projection ---
-        next_pose = msg.poses[0].pose
-        wp_x, wp_y = next_pose.position.x, next_pose.position.y
+        # Use a stable lookahead point ~0.5 m ahead along the path instead of
+        # poses[0] (which is millimetres from the robot and makes nz flip sign).
+        LOOKAHEAD_DIST = 0.5  # metres
+        lookahead_pose = msg.poses[-1].pose  # fallback: last pose in plan
+        cumulative = 0.0
+        for i in range(1, len(msg.poses)):
+            p0 = msg.poses[i - 1].pose.position
+            p1 = msg.poses[i].pose.position
+            cumulative += math.hypot(p1.x - p0.x, p1.y - p0.y)
+            if cumulative >= LOOKAHEAD_DIST:
+                lookahead_pose = msg.poses[i].pose
+                break
+        wp_x, wp_y = lookahead_pose.position.x, -lookahead_pose.position.y
         nx, nz = get_relative_coords(wp_x, wp_y)
 
         self.get_logger().debug(
@@ -94,17 +105,20 @@ class AfterDawnVisualizer(Node):
         focal_length = 150
 
         if nz > 0:
-            fu_raw = center_u + (nx / (nz + 0.01)) * focal_length
+            # ROS body frame: rel_x positive = robot's LEFT.
+            # Screen frame:   pixel increases to the RIGHT.
+            # Therefore negate nx so left-of-robot → left-of-screen.
+            fu_raw = center_u + (-nx / (nz + 0.01)) * focal_length
             # fv_raw = center_v + (0.3  / (nz + 0.01)) * focal_length
             fu = max(1, min(W - 2, int(fu_raw)))
             # fv = max(1, min(H - 2, int(fv_raw)))
             # ball_size = max(3, int(8.0 / (nz + 0.1)))
-            val = fu  # ← FIX: assign the computed pixel to val for publishing
+            val = fu
 
             self.get_logger().debug(
                 f'[step 4] projection fu_raw={fu_raw:.1f}→fu={fu}  '
                 # f'fv_raw={fv_raw:.1f}→fv={fv}  ball_r={ball_size}px  '
-                f'direction=FRONT'
+                f'direction=FRONT  lookahead_dist={cumulative:.2f}m'
             )
 
             # Filled circle
