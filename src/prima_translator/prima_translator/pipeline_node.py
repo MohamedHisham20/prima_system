@@ -1,4 +1,5 @@
 """
+
 pipeline_node.py
 ────────────────────────────────────────────────────────────────────────────
 Package : prima_translator
@@ -12,14 +13,21 @@ Purpose : Full end-to-end phosphene pipeline wired to the **real robot**
     │    bbox: [x1, y1, x2, y2]  in RGB image pixels                 │
     │    depth_m: float  (metres, per detection)                      │
     │                        │                                        │
-    │  prima_navigation / BionicProjectionNode                        │
+    │  prima_navigation / BionicProjectionNode  [PRIMARY source]      │
     │    /bionic_frame  std_msgs/Int32  (horizontal pixel coord)      │
+    │                        │                                        │
+    │  prima_deeplab / DeeplabNode  [FALLBACK source]                 │
+    │    /deeplab/freepath_centerline  std_msgs/String (JSON)         │
+    │    Active only when user runs: ros2 launch prima_bringup        │
+    │      fallback.launch.py  (kills SLAM/nvblox, starts deeplab)    │
     │                        │                                        │
     │                        ▼                                        │
     │  PhosphenePipelineNode  [THIS NODE]                             │
     │    • parses YOLO JSON, converts XYXY→[x,y,w,h]                 │
     │    • depth comes from YOLO depth_m only (no depth camera)       │
-    │    • freepath ball position driven by /bionic_frame only        │
+    │    • freepath ball — priority order:                            │
+    │        1. DeepLab centerline  (when deeplab node is running)    │
+    │        2. /bionic_frame pixel (default / primary mode)          │
     │    → Layer 4  SceneTranslator                                   │
     │    → Layer 5  Painter  (128×128 canvas)                        │
     │    → pulse2percept simulation (ScoreboardModel)                 │
@@ -31,13 +39,19 @@ Purpose : Full end-to-end phosphene pipeline wired to the **real robot**
     └─────────────────────────────────────────────────────────────────┘
 
 Subscribes:
-    /yolo/detections            std_msgs/String  – YOLO JSON (prima_cv)
-    /bionic_frame               std_msgs/Int32   – horizontal pixel for freepath ball
-    /deepsort/tracked_objects   std_msgs/String  – DeepSORT track JSON (optional).
-                                                   Subscribe is always created; if
-                                                   YOLO's enable_tracking=False nothing
-                                                   publishes here and the cache stays
-                                                   empty → velocity term → 0.0.
+    /yolo/detections              std_msgs/String  – YOLO JSON (prima_cv)
+    /bionic_frame                 std_msgs/Int32   – horizontal pixel for freepath ball
+                                                     (primary / SLAM mode)
+    /deeplab/freepath_centerline  std_msgs/String  – DeepLab centerline JSON
+                                                     (fallback mode, optional).
+                                                     Always subscribed; when silent
+                                                     the cache stays empty → node
+                                                     falls back to /bionic_frame.
+    /deepsort/tracked_objects     std_msgs/String  – DeepSORT track JSON (optional).
+                                                     Subscribe is always created; if
+                                                     YOLO's enable_tracking=False nothing
+                                                     publishes here and the cache stays
+                                                     empty → velocity term → 0.0.
 
 Publishes:
     /phosphene/canvas       sensor_msgs/Image  mono8  – geometric 128×128
@@ -56,7 +70,8 @@ Notes:
     • pulse2percept ScoreboardModel is built once at startup (expensive).
     • No temporal model is used (spatial-only percept, single static frame).
     • Depth is sourced exclusively from YOLO depth_m field.
-    • Freepath ball is positioned exclusively by /bionic_frame.
+    • Freepath source priority: DeepLab centerline > /bionic_frame.
+      DeepLab is the fallback (secondary) mode; bionic_frame is primary.
     • Velocity (speed_m_s) is merged from DeepSORT tracks when available.
       When tracking is disabled the velocity score term is 0.0 (no effect).
 """
@@ -156,6 +171,10 @@ class PhosphenePipelineNode(Node):
         self.latest_bionic_x: int = -1          # Horizontal pixel from /bionic_frame
         self.latest_tracks:   list = []         # DeepSORT track dicts (may be empty
                                                 # when enable_tracking=False in YOLO)
+        # DeepLab fallback caches — populated only when prima_deeplab node is alive.
+        # When empty, pipeline falls back to /bionic_frame (primary mode).
+        self.latest_deeplab_centerline: list  = []          # [[x, y], ...]
+        self.latest_deeplab_image_wh:   tuple = (640, 400)  # source image size
 
         # ── Subscribers ───────────────────────────────────────────────────────
 
@@ -187,6 +206,16 @@ class PhosphenePipelineNode(Node):
             10,
         )
 
+        # DeepLab freepath centerline — always subscribed; silent in primary/SLAM mode.
+        # When prima_deeplab node is alive (fallback mode), this provides a centerline
+        # that overrides /bionic_frame as the freepath ball source.
+        self.create_subscription(
+            String,
+            "/deeplab/freepath_centerline",
+            self._deeplab_centerline_callback,
+            10,
+        )
+
         # ── Publishers ────────────────────────────────────────────────────────
         self.canvas_pub = self.create_publisher(
             Image, '/phosphene/canvas', 10
@@ -203,15 +232,54 @@ class PhosphenePipelineNode(Node):
         self.get_logger().info(
             "✅ Pipeline ready.\n"
             f"   Subscribing : /yolo/detections | /bionic_frame | {tracks_topic}\n"
+            "                 /deeplab/freepath_centerline (fallback, optional)\n"
             "   Publishing  : /phosphene/canvas | /phosphene/percept\n"
+            "   Freepath    : DeepLab centerline (fallback) > /bionic_frame (primary)\n"
             "   Log topic   : /prima/pipeline_log  (ros2 topic echo /prima/pipeline_log)"
         )
 
     # ── Subscriber callbacks ───────────────────────────────────────────────────
 
     def _bionic_frame_callback(self, msg: Int32) -> None:
-        """Cache the latest horizontal projection coordinate."""
+        """Cache the latest horizontal projection coordinate (primary mode)."""
         self.latest_bionic_x = msg.data
+
+    def _deeplab_centerline_callback(self, msg: String) -> None:
+        """
+        Cache the latest DeepLab freepath centerline (fallback mode).
+
+        Published by prima_deeplab/DeeplabNode when the user has run:
+            ros2 launch prima_bringup fallback.launch.py
+
+        JSON format:
+            {
+              "centerline":   [[x, y], ...],   ← pixel coords in source image
+              "image_width":  int,
+              "image_height": int
+            }
+
+        When this topic is silent (primary/SLAM mode) the cache stays empty
+        and _execute_pipeline falls back to /bionic_frame automatically.
+        """
+        try:
+            payload = json.loads(msg.data)
+        except (json.JSONDecodeError, ValueError) as exc:
+            self.get_logger().warn(
+                f"Invalid JSON on /deeplab/freepath_centerline: {exc}",
+                throttle_duration_sec=5.0,
+            )
+            return
+
+        centerline = payload.get("centerline", [])
+        # Validate: must be a list of [x, y] pairs
+        if not isinstance(centerline, list):
+            centerline = []
+
+        self.latest_deeplab_centerline = centerline
+        self.latest_deeplab_image_wh = (
+            int(payload.get("image_width",  self.latest_image_wh[0])),
+            int(payload.get("image_height", self.latest_image_wh[1])),
+        )
 
     def _tracks_callback(self, msg: String) -> None:
         """
@@ -331,9 +399,20 @@ class PhosphenePipelineNode(Node):
                 self.painter.flash_period = max(2, int(self.get_parameter('painter.flash_period').value))
                 self.painter.padding      = bool(self.get_parameter('painter.padding').value)
 
+            # ── Freepath source selection ─────────────────────────────────────
+            # Priority:
+            #   1. DeepLab centerline  — active when prima_deeplab node is running
+            #                            (fallback mode after SLAM/nvblox are killed)
+            #   2. /bionic_frame pixel — always available in primary/SLAM mode
+            #
+            # DeepLab passes a full centerline into SceneTranslator which uses
+            # Mapper.build_freepath_ball() to derive position + radius.
+            # bionic_frame uses a fixed-radius ball at y=120 (bottom of canvas).
+            with tracker.stage("Freepath.source_select"):
+                use_deeplab = bool(self.latest_deeplab_centerline)
+
             # Layer 4: SceneTranslator
             # Merge velocity from DeepSORT tracks (no-op when tracking is off).
-            # centerline=[] because freepath ball is driven by /bionic_frame, not Nav2.
             with tracker.stage("Layer4.merge_velocity"):
                 detections_with_vel = self._merge_velocity(
                     list(self.latest_detections),
@@ -341,21 +420,42 @@ class PhosphenePipelineNode(Node):
                 )
 
             with tracker.stage("Layer4.SceneTranslator.translate"):
+                # Pass deeplab centerline when available; empty list otherwise.
+                # SceneTranslator.translate() already handles centerline=[] gracefully.
+                active_centerline = (
+                    self.latest_deeplab_centerline if use_deeplab else []
+                )
+                active_image_size = (
+                    self.latest_deeplab_image_wh if use_deeplab else image_size
+                )
                 translation_result = self.translator.translate(
                     detections  = detections_with_vel,
-                    centerline  = [],
-                    image_size  = image_size,
+                    centerline  = active_centerline,
+                    image_size  = active_image_size,
                 )
 
             # Layer 5: Painter → grayscale canvas (128×128) uint8
-            # Build freepath ball from bionic_frame only.
-            # If no valid bionic_frame yet, no ball is drawn.
+            # Build freepath ball:
+            #   DeepLab mode  → ball built by SceneTranslator (via Mapper)
+            #   Primary mode  → ball built from /bionic_frame pixel
             freepath_ball = None
-            if self.latest_bionic_x >= 0:
+            if use_deeplab:
+                # SceneTranslator already built the ball from the centerline
+                freepath_ball = translation_result.get("freepath_ball")
+                self.get_logger().debug(
+                    "[Freepath] source=DeepLab  "
+                    f"centerline_pts={len(self.latest_deeplab_centerline)}",
+                    throttle_duration_sec=2.0,
+                )
+            elif self.latest_bionic_x >= 0:
                 freepath_ball = {
                     "center": [self.latest_bionic_x, 120],
                     "radius": 8,
                 }
+                self.get_logger().debug(
+                    f"[Freepath] source=bionic_frame  x={self.latest_bionic_x}",
+                    throttle_duration_sec=2.0,
+                )
 
             with tracker.stage("Layer5.Painter.paint"):
                 canvas = self.painter.paint(

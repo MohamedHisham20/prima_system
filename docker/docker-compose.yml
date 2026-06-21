@@ -59,6 +59,10 @@ services:
       # X11 socket — required for RViz2 GUI forwarding to the host display
       - /tmp/.X11-unix:/tmp/.X11-unix:rw
 
+      # prima_logger rotating log file — persisted on host for inspection.
+      # View with: tail -f logs/prima_translator/prima_translator.log
+      - ../logs/prima_translator:/tmp/prima_translator
+
       # Ultralytics / YOLO model cache — prevents re-downloading weights
       # on every container start.
       - ~/.config/Ultralytics:/root/.config/Ultralytics
@@ -71,5 +75,10 @@ services:
       - QT_X11_NO_MITSHM=1
       # ROS 2 domain ID — keep at 0 unless multiple robots share the same network
       - ROS_DOMAIN_ID=0
+      # prima_logger: write structured logs into the already-mounted /ros2_ws/log
+      # volume so the file is visible on the host at:  log/prima_translator/prima_translator.log
+      # Tail it in a separate terminal with:
+      #   tail -f log/prima_translator/prima_translator.log
+      - PRIMA_LOG_DIR=/ros2_ws/log/prima_translator
 
     command: bash
