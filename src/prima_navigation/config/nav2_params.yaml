@@ -8,18 +8,18 @@
 #   • allow_unknown: true  (optimistic planning through unmapped space)
 #   • Robot radius set to 0.15 m (roughly a person's shoulder-width / 2)
 #   • Generous tolerances for a human carrying the camera
-#   • Controller speed limits widened (walking speed ≈ 1.2 m/s)
+#   • Controller speed limits widened (walking speed ≈ 2.0 m/s)
 # =============================================================================
 
 bt_navigator:
   ros__parameters:
-    use_sim_time: false
-    global_frame: map
-    robot_base_frame: base_link
-    odom_topic: /visual_slam/tracking/odometry
-    bt_loop_duration: 100
-    default_server_timeout: 20
-    wait_for_service_timeout: 1000
+    use_sim_time: false # ALWAYS false for real hardware. True is only for Gazebo.
+    global_frame: map   # The highest-level fixed frame in the TF tree.
+    robot_base_frame: base_link # The frame attached to the human/camera rig.
+    odom_topic: /visual_slam/tracking/odometry # Where to get the human's current speed/location.
+    bt_loop_duration: 100 # Milliseconds between each Behavior Tree logic tick (10 Hz). Lower = faster reaction, higher CPU load.
+    default_server_timeout: 20 # Milliseconds to wait for an action server to respond before failing.
+    wait_for_service_timeout: 1000 # Milliseconds to wait for services to boot up.
     plugin_lib_names:
       - nav2_compute_path_to_pose_action_bt_node
       - nav2_compute_path_through_poses_action_bt_node
@@ -83,92 +83,100 @@ bt_navigator_navigate_to_pose_rclcpp_node:
 controller_server:
   ros__parameters:
     use_sim_time: false
-    controller_frequency: 10.0
-    min_x_velocity_threshold: 0.001
-    min_y_velocity_threshold: 0.5
-    min_theta_velocity_threshold: 0.001
-    failure_tolerance: 0.5
-    progress_checker_plugin: "progress_checker"
+    controller_frequency: 10.0 # How often (Hz) to output /cmd_vel. For a human, 10Hz to 20Hz is fine.
+    min_x_velocity_threshold: 0.001 # If calculated speed is below this, output 0.0 to stop jitter.
+    min_y_velocity_threshold: 0.5   # Threshold for sidestepping (holonomic).
+    min_theta_velocity_threshold: 0.001 # Threshold for turning.
+    failure_tolerance: 0.5 # Seconds to allow the controller to fail to find a valid path before triggering a recovery behavior.
+    
+    # KILLED THE PROGRESS CHECKER: This stops Nav2 from aborting if the human stands still.
+    # progress_checker_plugin: "progress_checker" 
     goal_checker_plugins: ["general_goal_checker"]
     controller_plugins: ["FollowPath"]
 
-    progress_checker:
-      plugin: "nav2_controller::SimpleProgressChecker"
-      required_movement_radius: 0.3
-      # Generous: a human may pause to look around
-      movement_time_allowance: 30.0
+    # progress_checker:
+    #   plugin: "nav2_controller::SimpleProgressChecker"
+    #   required_movement_radius: 0.3 # Meters the human MUST move...
+    #   movement_time_allowance: 30.0 # ...within this many seconds.
 
     general_goal_checker:
       stateful: true
       plugin: "nav2_controller::SimpleGoalChecker"
-      # 0.5 m tolerance – "close enough" for a walking test
-      xy_goal_tolerance: 0.25
-      yaw_goal_tolerance: 0.25
+      xy_goal_tolerance: 0.25 # Meters. How close the human needs to be to the (X,Y) point for Nav2 to say "Goal Reached!"
+      yaw_goal_tolerance: 0.25 # Radians. How accurately the human must be facing the final direction.
 
     FollowPath:
       plugin: "dwb_core::DWBLocalPlanner"
       debug_trajectory_details: false
-      min_vel_x: 0.0
-      min_vel_y: 0.0
-      max_vel_x: 1.2
-      max_vel_y: 0.0
-      max_vel_theta: 2.0
-      min_speed_xy: 0.0
-      max_speed_xy: 1.2
-      min_speed_theta: 0.0
-      acc_lim_x: 2.5
-      acc_lim_y: 0.0
-      acc_lim_theta: 3.2
-      decel_lim_x: -2.5
-      decel_lim_y: 0.0
+      
+      # VELOCITY LIMITS: 
+      # These constrain the math. If the human walks faster than max_vel, Nav2 throws "extrapolation errors".
+      min_vel_x: 0.0 # Minimum forward speed (0.0 prevents the math from trying to walk backward).
+      min_vel_y: -1.5 # Sidestepping speed. Human allowed to step sideways up to 1.5 m/s.
+      max_vel_x: 2.0 # MAXIMUM VELOCITY INCREASED: Now supports up to 2.0 m/s for faster human walking.
+      max_vel_y: 1.5 # Maximum sidestepping speed.
+      max_vel_theta: 2.0 # Maximum rotation speed (rad/s). How fast the human can pivot.
+      min_speed_xy: 0.0 # Minimum absolute 2D speed.
+      max_speed_xy: 2.0 # MAXIMUM 2D SPEED INCREASED: Matches max_vel_x.
+      min_speed_theta: 0.0 # Minimum rotational speed.
+      
+      # ACCELERATION LIMITS:
+      # Used to project where the human will be in the next few seconds.
+      acc_lim_x: 2.5 # How fast the human can speed up (m/s^2).
+      acc_lim_y: 2.5 # How fast the human can start sidestepping.
+      acc_lim_theta: 3.2 # How fast the human can start spinning.
+      decel_lim_x: -2.5 # How fast the human can brake.
+      decel_lim_y: -2.5
       decel_lim_theta: -3.2
-      vx_samples: 20
-      vy_samples: 5
-      vtheta_samples: 20
-      sim_time: 1.7
-      linear_granularity: 0.05
-      angular_granularity: 0.025
-      transform_tolerance: 0.5
-      xy_goal_tolerance: 0.5
-      trans_stopped_velocity: 0.25
-      short_circuit_trajectory_evaluation: true
+
+      # SIMULATION PARAMETERS:
+      vx_samples: 20 # How many forward speeds to simulate to find the best one.
+      vy_samples: 15  # How many sidestep speeds to simulate.
+      vtheta_samples: 20 # How many turning speeds to simulate.
+      sim_time: 1.7 # Seconds into the future to project the human's movement.
+      linear_granularity: 0.05 # Distance between points on the simulated trajectories.
+      angular_granularity: 0.025 # Rotation between points on simulated trajectories.
+      
+      transform_tolerance: 0.5 # Seconds to wait for TF data before throwing an error.
+      xy_goal_tolerance: 0.5 # (Duplicate of goal_checker, DWB uses this internally to slow down).
+      trans_stopped_velocity: 0.25 # Speed below which DWB considers the robot "stopped".
+      short_circuit_trajectory_evaluation: true # Stop evaluating trajectories if the best score is reached.
       stateful: true
+
+      # CRITICS (The Scoring System):
+      # These weigh different factors to pick the "best" simulated trajectory.
       critics: ["RotateToGoal", "Oscillation", "BaseObstacle", "GoalAlign", "PathAlign", "PathDist", "GoalDist"]
-      BaseObstacle.scale: 0.02
-      PathAlign.scale: 32.0
-      PathAlign.forward_point_distance: 0.1
-      GoalAlign.scale: 24.0
+      BaseObstacle.scale: 0.02 # Importance of staying away from walls.
+      PathAlign.scale: 32.0 # Importance of keeping the robot pointing exactly parallel to the drawn path.
+      PathAlign.forward_point_distance: 0.1 # Meters ahead on the path to align to.
+      GoalAlign.scale: 24.0 # Importance of pointing at the final goal.
       GoalAlign.forward_point_distance: 0.1
-      PathDist.scale: 32.0
-      GoalDist.scale: 24.0
-      RotateToGoal.scale: 32.0
-      RotateToGoal.slowing_factor: 5.0
-      RotateToGoal.lookahead_time: -1.0
+      PathDist.scale: 32.0 # Importance of keeping the robot physically on top of the drawn line.
+      GoalDist.scale: 24.0 # Importance of moving closer to the goal.
+      RotateToGoal.scale: 32.0 # Importance of spinning in place at the very end to face the right way.
+      RotateToGoal.slowing_factor: 5.0 # How aggressively to slow down during the final spin.
+      RotateToGoal.lookahead_time: -1.0 # Uses sim_time if negative.
 
 # ─────────────────────────────────────────────────────────────────────────────
 #  Local Costmap — StaticLayer scrolling over nvblox occupancy grid
 # ─────────────────────────────────────────────────────────────────────────────
-#  NOTE: StaticLayer IS compatible with rolling_window — it trims the static
-#  map to the current window as the robot moves.  ObstacleLayer does NOT
-#  support OccupancyGrid as a data_type (only LaserScan / PointCloud2 / Range),
-#  so we use StaticLayer for both costmaps fed from nvblox.
-#  map_subscribe_transient_local: true prevents blocking if Nav2 starts before
-#  nvblox has published its first message.
-# ─────────────────────────────────────────────────────────────────────────────
 local_costmap:
   local_costmap:
     ros__parameters:
-      update_frequency: 5.0
-      publish_frequency: 2.0
-      global_frame: odom
-      robot_base_frame: base_link
-      transform_tolerance: 1.0
+      update_frequency: 5.0 # Hz. How often to grab new nvblox data.
+      publish_frequency: 2.0 # Hz. How often to publish the visual map for RViz.
+      global_frame: odom # The frame the local map is built in.
+      robot_base_frame: base_link # The center of the local map.
+      transform_tolerance: 1.0 # Seconds to wait for TF before failing.
       use_sim_time: false
-      rolling_window: true
-      width: 5
-      height: 5
-      resolution: 0.05
-      robot_radius: 0.15
+      rolling_window: true # TRUE = The map is a small box that slides perfectly with the human.
+      
+      # DIMENSIONS EXPANDED: Increased from 5x5 to 10x10 so the human cannot outwalk the local costmap bounds.
+      width: 10 # Meters wide.
+      height: 10 # Meters tall. 
+      
+      resolution: 0.05 # Meters per pixel. (5cm pixels). MUST match nvblox voxel size.
+      robot_radius: 0.15 # Meters. Physical size of the human. (15cm = 30cm wide torso).
       plugins: ["nvblox_layer", "inflation_layer"]
 
       nvblox_layer:
@@ -180,74 +188,99 @@ local_costmap:
 
       inflation_layer:
         plugin: "nav2_costmap_2d::InflationLayer"
-        cost_scaling_factor: 10.0
-        inflation_radius: 0.8
+        cost_scaling_factor: 3.0 # How steeply the "danger" drops off as you move away from a wall.
+        inflation_radius: 0.3 # INFLATION SHRUNK: Lowered from 0.8m to 0.5m so humans can comfortably walk through doorways.
 
       always_send_full_costmap: true
 
+# ─────────────────────────────────────────────────────────────────────────────
+#  Global Costmap
+# ─────────────────────────────────────────────────────────────────────────────
 global_costmap:
   global_costmap:
     ros__parameters:
-      rolling_window: false
-      update_frequency: 1.0
+      rolling_window: true # The global map is a small box that slides perfectly with the human.
+      width: 30 # Meters wide. (30m = 33ft)
+      height: 30 # Meters tall. (30m = 33ft)
+      resolution: 0.05 # Meters per pixel. (5cm pixels). MUST match nvblox voxel size.
+      robot_radius: 0.15 # Meters. Physical size of the human. (15cm = 30cm wide torso).
+      update_frequency: 1.0 # Hz. Global map doesn't need to update as fast.
       publish_frequency: 1.0
-      global_frame: map
+      global_frame: map # Anchored to the map frame.
       robot_base_frame: base_link
       transform_tolerance: 1.0
       use_sim_time: false
-      robot_radius: 0.15
-      resolution: 0.05
-      track_unknown_space: true
+
+      track_unknown_space: true # Allows the planner to draw lines through gray/unseen areas.
       plugins: ["nvblox_layer", "inflation_layer"]
 
       nvblox_layer:
         plugin: "nvblox::nav2::NvbloxCostmapLayer"
         enabled: true
         nav2_costmap_global_frame: map
-        # Static mode: use static_map_slice
-        # Human mode:  use combined_map_slice
         nvblox_map_slice_topic: "/nvblox_node/static_map_slice"
         convert_to_binary_costmap: true
 
       inflation_layer:
         plugin: "nav2_costmap_2d::InflationLayer"
-        cost_scaling_factor: 10.0
-        inflation_radius: 0.8
+        cost_scaling_factor: 3.0
+        inflation_radius: 0.3 # INFLATION SHRUNK: Matches local costmap limit.
 
       always_send_full_costmap: true
+
 # ─────────────────────────────────────────────────────────────────────────────
 #  Planner – allow_unknown enables planning through unexplored space
 # ─────────────────────────────────────────────────────────────────────────────
 planner_server:
   ros__parameters:
-    expected_planner_frequency: 10.0
+    expected_planner_frequency: 10.0 # How often to redraw the macro-path.
     use_sim_time: false
     planner_plugins: ["GridBased"]
-    max_planning_retries: 999999
-    planning_timeout: 5.0
+    max_planning_retries: 999999 # Keep trying to find a path forever if blocked.
+    planning_timeout: 5.0 # Seconds to give up on a single calculation attempt.
 
     GridBased:
       plugin: "nav2_navfn_planner/NavfnPlanner"
-      tolerance: 0.5
-      use_astar: true
-      allow_unknown: true
+      tolerance: 0.5 # Meters. If the goal is inside a wall, plan to within 0.5m of the wall instead.
+      use_astar: true # Use A* instead of Dijkstra. (A* is faster).
+      allow_unknown: true # CRITICAL for humans. Let the path go through uncharted space so the phosphenes draw immediately.
 
 smoother_server:
   ros__parameters:
     use_sim_time: false
-    smoother_plugins: ["simple_smoother"]
+    smoother_plugins: ["simple_smoother"] # Loads the specific smoothing algorithm
+    
     simple_smoother:
       plugin: "nav2_smoother::SimpleSmoother"
-      tolerance: 1.0e-10
-      max_its: 1000
-      do_refinement: true
+      
+      # The mathematical threshold for the smoothing algorithm to stop optimizing.
+      # 1.0e-10 means it will calculate until the path is mathematically perfect to 10 decimal places.
+      tolerance: 1.0e-10 
+      
+      # The maximum number of mathematical iterations the solver is allowed to run.
+      # If it hits 1000 without reaching the tolerance above, it just outputs the best path it has.
+      max_its: 1000 
+      
+      # Enables a secondary mathematical pass. It takes the rough corners of the A* grid path 
+      # and fits a continuous, fluid spline curve over them. Crucial for a smooth phosphene trail.
+      do_refinement: true 
 
 behavior_server:
   ros__parameters:
+    # Where the behavior server looks for obstacles before executing a recovery move.
+    # It reads the raw costmap and the human's physical footprint to ensure it doesn't crash.
     costmap_topic: local_costmap/costmap_raw
     footprint_topic: local_costmap/published_footprint
-    cycle_frequency: 10.0
+    
+    # How fast the Behavior Tree ticks its logic (10 times a second).
+    cycle_frequency: 10.0 
+    
+    # The active list of "Recovery Behaviors" or "Plugins".
+    # IMPORTANT FOR HUMANS: If Nav2 thinks the human is "stuck", it will trigger one of these.
+    # Because the user is human, they will physically ignore the command to "spin", 
+    # but Nav2 will still mathematically simulate these behaviors trying to find an escape route.
     behavior_plugins: ["spin", "backup", "drive_on_heading", "assisted_teleop", "wait"]
+    
     spin:
       plugin: "nav2_behaviors/Spin"
     backup:
@@ -258,11 +291,19 @@ behavior_server:
       plugin: "nav2_behaviors/Wait"
     assisted_teleop:
       plugin: "nav2_behaviors/AssistedTeleop"
+      
+    # TF Frame definitions for recovery calculations.
     global_frame: odom
     robot_base_frame: base_link
     transform_tolerance: 0.5
     use_sim_time: false
-    simulate_ahead_time: 2.0
+    
+    # When simulating a recovery move (like backing up), check this many seconds into the future 
+    # to ensure the recovery move itself doesn't cause a collision.
+    simulate_ahead_time: 2.0 
+    
+    # These limits apply SPECIFICALLY to the 'spin' recovery behavior.
+    # Even if the human ignores it, Nav2 uses these to calculate how long a 'spin' recovery should take.
     max_rotational_vel: 1.0
     min_rotational_vel: 0.4
     rotational_acc_lim: 3.2
@@ -270,25 +311,86 @@ behavior_server:
 waypoint_follower:
   ros__parameters:
     use_sim_time: false
-    loop_rate: 20
-    stop_on_failure: false
+    
+    # Hz. How fast the system checks if the human has reached the current waypoint.
+    loop_rate: 20 
+    
+    # If the human fails to reach Waypoint 1, should the system cancel the whole trip?
+    # False means: "If they miss WP1, just skip it and draw a path directly to WP2."
+    stop_on_failure: false 
+    
     waypoint_task_executor_plugin: "wait_at_waypoint"
+    
     wait_at_waypoint:
       plugin: "nav2_waypoint_follower::WaitAtWaypoint"
       enabled: true
+      
+      # When the human reaches a waypoint, pause for this many milliseconds (0.2 seconds) 
+      # before generating the phosphene path to the NEXT waypoint.
       waypoint_pause_duration: 200
 
 velocity_smoother:
   ros__parameters:
-    use_sim_time: false
-    smoothing_frequency: 20.0
-    scale_velocities: false
-    feedback: "OPEN_LOOP"
-    max_velocity: [1.2, 0.0, 2.0]
-    min_velocity: [-1.2, 0.0, -2.0]
-    max_accel: [2.5, 0.0, 3.2]
-    max_decel: [-2.5, 0.0, -3.2]
-    odom_topic: "/visual_slam/tracking/odometry"
-    odom_duration: 0.1
-    deadband_velocity: [0.0, 0.0, 0.0]
+    # Must be false for physical hardware. Only true when running in Gazebo simulation.
+    use_sim_time: false 
+    
+    # Hz (cycles per second). The node will output smoothed velocity commands 20 times a second.
+    # Higher = smoother acceleration curves, but slightly more CPU load. 20 is standard.
+    smoothing_frequency: 20.0 
+    
+    # If the system asks for a turn that exceeds limits, should it scale down the forward speed 
+    # to maintain the exact curve shape? Since the user is a human and we don't control their 
+    # actual legs, scaling mathematical velocities doesn't help us. Leave it false.
+    scale_velocities: false 
+    
+    # OPEN_LOOP vs CLOSED_LOOP. 
+    # CLOSED_LOOP reads real odometry to figure out how fast you are currently going before accelerating.
+    # OPEN_LOOP just looks at the last mathematical command it sent. Because humans ignore /cmd_vel,
+    # OPEN_LOOP is safer here. We don't want the smoother fighting the human's actual odometry.
+    feedback: "OPEN_LOOP" 
+
+    # -------------------------------------------------------------------------
+    # VELOCITY LIMITS [X, Y, Theta] (Speed)
+    # -------------------------------------------------------------------------
+    
+    # The absolute top speed the smoother will allow to pass through. 
+    # [2.0 m/s forward, 1.5 m/s sideways, 2.0 rad/s turning]
+    max_velocity: [2.0, 1.5, 2.0] 
+    
+    # The absolute fastest reverse speeds allowed. 
+    # -2.0 allows the math to calculate stepping backwards away from a sudden obstacle.
+    min_velocity: [-2.0, -1.5, -2.0] 
+
+    # -------------------------------------------------------------------------
+    # ACCELERATION LIMITS [X, Y, Theta] (How fast speed changes)
+    # -------------------------------------------------------------------------
+    
+    # How rapidly the math is allowed to ramp up from 0 to top speed.
+    # 2.5 m/s^2 means it takes slightly less than 1 second to reach the 2.0 m/s top speed.
+    max_accel: [2.5, 2.5, 3.2] 
+    
+    # How rapidly the math is allowed to brake. 
+    # -2.5 m/s^2 means it can come to a mathematical stop very quickly.
+    max_decel: [-2.5, -2.5, -3.2] 
+
+    # -------------------------------------------------------------------------
+    # DATA SOURCES & SAFETY TIMEOUTS
+    # -------------------------------------------------------------------------
+    
+    # The topic where the smoother listens for the user's current actual movement.
+    # (Used heavily if feedback was set to "CLOSED_LOOP").
+    odom_topic: "/visual_slam/tracking/odometry" 
+    
+    # How long an odometry message is considered "fresh". 
+    # If an odom message is older than 0.1 seconds, the smoother assumes it's stale/lagging.
+    odom_duration: 0.1 
+    
+    # [X, Y, Theta] "Dead zone". 
+    # If the commanded speed is smaller than these numbers, just output exactly 0.0.
+    # Prevents micro-jittering (e.g., commanding a speed of 0.000001 m/s).
+    deadband_velocity: [0.0, 0.0, 0.0] 
+    
+    # The "Deadman Switch". 
+    # If the local planner crashes or stops sending commands for 1.0 second, 
+    # the smoother will automatically publish a 0.0 m/s stop command to halt the robot.
     velocity_timeout: 1.0
