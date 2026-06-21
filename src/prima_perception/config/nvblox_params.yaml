@@ -3,12 +3,12 @@ nvblox_node:
 
     global_frame: map
     pose_frame: base_link
-    voxel_size: 0.05
+    voxel_size: 0.08  #changed from 0.05 to reduce computational load
     max_back_projection_distance: 5.0
 
     # ESDF
     esdf_2d: true
-    esdf_slice_height: 0.5
+    esdf_slice_height: 0.2 #take slice at 20cm above the ground 
     compute_esdf: true
     compute_mesh: false
 
@@ -24,12 +24,11 @@ nvblox_node:
     use_depth: true
     use_color: false
 
-    use_tf_for_pose: true # nvblox reads pose from TF tree directly instead of pose topic
+    use_tf_for_pose: false # nvblox reads pose from TF tree directly instead of pose topic
+    #commented because TF rate is faster than dpeth integration rate causing nvblox either interpolates or drops the frame.
 
-    integrate_depth_rate_hz: 15.0    # was 40, reduce to match realistic throughput
-    #integrate_color_rate_hz: 5.0     # keep low
-    #update_mesh_rate_hz: 2.0         # was 5, mesh is visualization only
-    update_esdf_rate_hz: 5.0         # keep for Nav2  
+    integrate_depth_rate_hz: 10.0    
+    update_esdf_rate_hz: 4.0        
 
 
 

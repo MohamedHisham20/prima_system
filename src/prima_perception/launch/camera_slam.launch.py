@@ -58,7 +58,7 @@ def generate_launch_description() -> LaunchDescription:
             "parent_frame": "base_link",
             "cam_pos_x":    "0.0",
             "cam_pos_y":    "0.0",
-            "cam_pos_z":    "0.0",
+            "cam_pos_z":    "1.0", # need cutomization
             "cam_roll":     "0.0",
             "cam_pitch":    "0.0",
             "cam_yaw":      "0.0",
@@ -108,9 +108,9 @@ def generate_launch_description() -> LaunchDescription:
             ('visual_slam/imu', '/oak/imu/data'),
         ],
         parameters=[{
-            'enable_imu_fusion': False,      # Set to True later when IMU is synced
+            'enable_imu_fusion': False,      
             'imu_frame': 'oak_imu_frame',
-            'base_frame': 'base_link',       
+            'base_frame': 'base_link',
             'odom_frame': 'odom',
             'map_frame': 'map',
             'enable_slam': True,             
@@ -118,7 +118,7 @@ def generate_launch_description() -> LaunchDescription:
             'publish_map_to_odom_tf': True,
             'enable_landmarks_view': False,
             'enable_observations_view': False,
-            'image_jitter_threshold_ms': 200.0,
+            'image_jitter_threshold_ms': 50.0,
         }],
     )
 

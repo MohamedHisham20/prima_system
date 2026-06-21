@@ -176,7 +176,7 @@ local_costmap:
       height: 10 # Meters tall. 
       
       resolution: 0.05 # Meters per pixel. (5cm pixels). MUST match nvblox voxel size.
-      robot_radius: 0.15 # Meters. Physical size of the human. (15cm = 30cm wide torso).
+      robot_radius: 0.30 # Meters. Physical size of the human. (15cm = 30cm wide torso).
       plugins: ["nvblox_layer", "inflation_layer"]
 
       nvblox_layer:
