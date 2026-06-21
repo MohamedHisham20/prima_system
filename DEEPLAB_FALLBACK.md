@@ -77,7 +77,8 @@ In this mode `pipeline_node` uses `/bionic_frame` as the freepath ball source.
 
 ```bash
 ros2 launch prima_bringup fallback.launch.py \
-    model_path:=/absolute/path/to/final_deeplabv3_footpath.pth
+    model_path:=/ros2_ws/src/prima_deeplab/final_deeplabv3_footpath.pth
+
 ```
 
 ### What happens

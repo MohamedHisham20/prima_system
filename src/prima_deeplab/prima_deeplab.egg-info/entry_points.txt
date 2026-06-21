@@ -1,0 +1,2 @@
+[console_scripts]
+deeplab_node = prima_deeplab.deeplab_node:main

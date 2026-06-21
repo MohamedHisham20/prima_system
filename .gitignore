@@ -19,3 +19,6 @@ src/prima_conventional/prima_conventional/__pycache__
 src/prima_translator/prima_translator/Translator/__pycache__
 /src/prima_deeplab/prima_deeplab/__pycache__
 /src/prima_bringup/launch/__pycache__
+src/prima_deeplab/deeplabv3_fp16.engine
+src/prima_deeplab/deeplabv3.onnx
+src/prima_deeplab/final_deeplabv3_footpath.pth

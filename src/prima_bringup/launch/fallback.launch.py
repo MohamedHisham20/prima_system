@@ -5,29 +5,30 @@ Package : prima_bringup
 Purpose : Hot-swap fallback launcher.
 
           Run this WHILE system.launch.py is already running.
-          It does two things:
-            1. Kills visual_slam_node and nvblox_node (frees GPU memory)
-            2. Starts prima_deeplab_node which subscribes to the OAK-D RGB
+          It performs a clean "Nuke and Relaunch" of the perception stack:
+            1. Kills visual_slam_container (frees GPU memory safely)
+            2. Kills oak_container (kills the camera driver to reset state)
+            3. Kills nvblox_node (frees GPU memory)
+            4. Verifies all nodes are dead
+            5. Relaunches a fresh OAK-D camera driver instance
+            6. Starts prima_deeplab_node which subscribes to the OAK-D RGB
                camera and publishes /deeplab/freepath_centerline
 
           The pipeline_node (prima_translator) automatically switches from
           /bionic_frame to the DeepLab centerline — no restart required.
-
-          Camera driver, YOLO, Nav2, and the phosphene pipeline all keep
-          running uninterrupted from system.launch.py.
 
 Workflow:
   Terminal A (already running):
       ros2 launch prima_bringup system.launch.py
 
   Terminal B (to activate fallback):
-      ros2 launch prima_bringup fallback.launch.py \\
+      ros2 launch prima_bringup fallback.launch.py \
           model_path:=/path/to/final_deeplabv3_footpath.pth
 
-  To return to primary mode:
-      Ctrl+C in Terminal B
-      (pipeline_node will automatically revert to /bionic_frame when
-       /deeplab/freepath_centerline goes silent)
+  WARNING:
+      Because this script now owns the camera driver process, pressing Ctrl+C
+      in Terminal B will KILL the camera entirely. You will need to fully restart
+      system.launch.py to return to SLAM mode.
 
 Arguments:
     model_path    (required) – Absolute path to .pth DeepLab weights file.
@@ -41,14 +42,26 @@ from launch.actions import (
     DeclareLaunchArgument,
     ExecuteProcess,
     LogInfo,
-    TimerAction,
+    RegisterEventHandler,
+    IncludeLaunchDescription,
 )
-from launch.substitutions import LaunchConfiguration
+from launch.event_handlers import OnProcessExit
+from launch.launch_description_sources import PythonLaunchDescriptionSource
+from launch.substitutions import LaunchConfiguration, PathJoinSubstitution
+from launch_ros.substitutions import FindPackageShare
 
 from launch_ros.actions import Node
 
 
 def generate_launch_description() -> LaunchDescription:
+
+    # ── Setup & Shares ─────────────────────────────────────────────────────────
+    perception_share = FindPackageShare("prima_perception")
+    depthai_share    = FindPackageShare("depthai_ros_driver_v3")
+
+    oak_params_file = PathJoinSubstitution(
+        [perception_share, "config", "oak_params.yaml"]
+    )
 
     # ── Arguments ──────────────────────────────────────────────────────────────
     arg_model_path = DeclareLaunchArgument(
@@ -74,39 +87,106 @@ def generate_launch_description() -> LaunchDescription:
         description="Maximum DeepLab inference + publish rate (Hz).",
     )
 
-    # ── Step 1: Kill SLAM node ─────────────────────────────────────────────────
-    # visual_slam_node is a composable node loaded into /oak_container.
-    # pkill -f matches against the full command line of running processes.
-    kill_slam = ExecuteProcess(
-        cmd=["pkill", "-f", "visual_slam_node"],
+    # ── Orchestrator Script ───────────────────────────────────────────────────
+    # This script kills cuVSLAM, camera driver, and nvblox, and waits
+    # until they are verified to be gone before exiting.
+    unload_script = """
+    echo "=========================================================="
+    echo "          INITIATING FALLBACK SWAP STAGES                 "
+    echo "=========================================================="
+
+    MY_PID=$$
+
+    echo "[Stage 1] Terminating cuVSLAM isolated container (component_container_mt)..."
+    pkill -x component_container_mt || true
+
+    echo ""
+    echo "[Stage 2] Terminating OAK-D camera container and all component containers..."
+    # Kill any remaining component_container processes (oak driver), excluding self
+    for PID in $(pgrep -x component_container 2>/dev/null); do
+        [ "$PID" != "$MY_PID" ] && kill -15 "$PID" 2>/dev/null || true
+    done
+    pkill -x component_container || true
+
+    echo ""
+    echo "[Stage 3] Terminating nvblox_node..."
+    pkill -x nvblox_node || true
+
+    echo ""
+    echo "[Stage 4] Safeguard: Verifying terminations..."
+
+    # Verify nvblox_node is dead
+    while pgrep -x nvblox_node > /dev/null 2>&1; do
+        echo "Waiting for nvblox_node to fully exit..."
+        sleep 0.5
+    done
+    echo "Verified: nvblox_node is terminated."
+
+    # Verify all component containers are dead
+    while pgrep -x component_container_mt > /dev/null 2>&1 || pgrep -x component_container > /dev/null 2>&1; do
+        echo "Waiting for camera/SLAM containers to fully exit..."
+        sleep 0.5
+    done
+    echo "Verified: All containers terminated. Camera hardware reset."
+
+    echo "=========================================================="
+    echo "          SAFEGUARD APPROVED. SYSTEM READY                "
+    echo "=========================================================="
+    """
+
+    manager_process = ExecuteProcess(
+        cmd=["bash", "-c", unload_script],
         output="screen",
         shell=False,
     )
 
-    # ── Step 2: Kill nvblox node ───────────────────────────────────────────────
-    kill_nvblox = ExecuteProcess(
-        cmd=["pkill", "-f", "nvblox_node"],
-        output="screen",
-        shell=False,
+    # ── Relaunch Camera ───────────────────────────────────────────────────────
+    # Exact same configuration as camera_slam.launch.py to keep TFs consistent
+    camera_launch = IncludeLaunchDescription(
+        PythonLaunchDescriptionSource(
+            PathJoinSubstitution(
+                [depthai_share, "launch", "rgbd_pcl.launch.py"]
+            )
+        ),
+        launch_arguments={
+            "name":         "oak",
+            "params_file":  oak_params_file,
+            "parent_frame": "base_link",
+            "cam_pos_x":    "0.0",
+            "cam_pos_y":    "0.0",
+            "cam_pos_z":    "1.0",
+            "cam_roll":     "0.0",
+            "cam_pitch":    "0.0",
+            "cam_yaw":      "0.0",
+            "use_rviz":     "false",
+        }.items(),
     )
 
-    # ── Step 3: Start DeepLab node (2 s delay to let SLAM/nvblox exit) ────────
-    deeplab_node = TimerAction(
-        period=2.0,
-        actions=[
-            Node(
-                package="prima_deeplab",
-                executable="deeplab_node",
-                name="prima_deeplab_node",
-                output="screen",
-                parameters=[{
-                    "model_path":      LaunchConfiguration("model_path"),
-                    "rgb_topic":       LaunchConfiguration("rgb_topic"),
-                    "input_size":      LaunchConfiguration("input_size"),
-                    "publish_rate_hz": LaunchConfiguration("rate_hz"),
-                }],
-            ),
-        ],
+    # ── DeepLab Node ──────────────────────────────────────────────────────────
+    deeplab_node = Node(
+        package="prima_deeplab",
+        executable="deeplab_node",
+        name="prima_deeplab_node",
+        output="screen",
+        parameters=[{
+            "model_path":      LaunchConfiguration("model_path"),
+            "rgb_topic":       LaunchConfiguration("rgb_topic"),
+            "input_size":      LaunchConfiguration("input_size"),
+            "publish_rate_hz": LaunchConfiguration("rate_hz"),
+        }],
+    )
+
+    # ── Orchestration Events ──────────────────────────────────────────────────
+    # Only started AFTER manager_process exits cleanly
+    fallback_start_event = RegisterEventHandler(
+        OnProcessExit(
+            target_action=manager_process,
+            on_exit=[
+                LogInfo(msg="\\n🟢 FALLBACK MANAGER COMPLETED: Relaunching Camera and starting DeepLab...🟢\\n"),
+                camera_launch,
+                deeplab_node
+            ]
+        )
     )
 
     # ── Info banner ───────────────────────────────────────────────────────────
@@ -114,16 +194,17 @@ def generate_launch_description() -> LaunchDescription:
         msg=[
             "\n",
             "╔══════════════════════════════════════════════════════════╗\n",
-            "║   PRIMA  –  DeepLab Fallback Mode                     ║\n",
+            "║   PRIMA  –  DeepLab Fallback Mode                        ║\n",
             "╠══════════════════════════════════════════════════════════╣\n",
-            "║  Action 1 : kill visual_slam_node  (cuVSLAM freed)    ║\n",
-            "║  Action 2 : kill nvblox_node        (nvblox freed)     ║\n",
-            "║  Action 3 : start prima_deeplab_node (2 s delay)      ║\n",
-            "║                                                        ║\n",
-            "║  Freepath source: /deeplab/freepath_centerline         ║\n",
-            "║  pipeline_node  : auto-switches from /bionic_frame     ║\n",
-            "║                                                        ║\n",
-            "║  Ctrl+C to stop → pipeline reverts to /bionic_frame   ║\n",
+            "║  Action 1 : kill visual_slam_container (cuVSLAM freed)   ║\n",
+            "║  Action 2 : kill oak_container         (reset camera)    ║\n",
+            "║  Action 3 : kill nvblox_node           (nvblox freed)    ║\n",
+            "║  Action 4 : SAFEGUARD verification check                 ║\n",
+            "║  Action 5 : relaunch OAK-D camera driver                 ║\n",
+            "║  Action 6 : start prima_deeplab_node                     ║\n",
+            "║                                                          ║\n",
+            "║  WARNING: This script now owns the camera driver.        ║\n",
+            "║  Ctrl+C to stop → MUST restart system.launch.py!         ║\n",
             "╚══════════════════════════════════════════════════════════╝\n",
         ]
     )
@@ -134,7 +215,6 @@ def generate_launch_description() -> LaunchDescription:
         arg_input_size,
         arg_rate_hz,
         banner,
-        kill_slam,
-        kill_nvblox,
-        deeplab_node,
+        manager_process,
+        fallback_start_event,
     ])

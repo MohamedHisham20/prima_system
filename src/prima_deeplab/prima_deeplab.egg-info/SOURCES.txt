@@ -1,0 +1,13 @@
+package.xml
+setup.cfg
+setup.py
+prima_deeplab/__init__.py
+prima_deeplab/deeplab_node.py
+prima_deeplab.egg-info/PKG-INFO
+prima_deeplab.egg-info/SOURCES.txt
+prima_deeplab.egg-info/dependency_links.txt
+prima_deeplab.egg-info/entry_points.txt
+prima_deeplab.egg-info/requires.txt
+prima_deeplab.egg-info/top_level.txt
+prima_deeplab.egg-info/zip-safe
+resource/prima_deeplab

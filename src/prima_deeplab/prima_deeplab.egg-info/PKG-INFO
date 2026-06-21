@@ -1,0 +1,7 @@
+Metadata-Version: 2.1
+Name: prima-deeplab
+Version: 0.1.0
+Summary: DeepLab V3 freepath detection node — hot-swap fallback for prima_system when SLAM/nvblox are disabled.
+Maintainer: PRIMA Team
+Maintainer-email: prima-team@example.com
+License: Apache-2.0

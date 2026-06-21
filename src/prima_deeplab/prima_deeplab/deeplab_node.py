@@ -80,6 +80,12 @@ try:
 except ImportError:
     _TORCH_AVAILABLE = False
 
+try:
+    import tensorrt as trt
+    _TRT_AVAILABLE = True
+except ImportError:
+    _TRT_AVAILABLE = False
+
 
 class DeeplabNode(Node):
     """
@@ -113,6 +119,7 @@ class DeeplabNode(Node):
         self._model = None
         self._device = "cpu"
         self._model_ok = False
+        self._is_tensorrt = False
 
         if not _TORCH_AVAILABLE:
             self.get_logger().error(
@@ -173,43 +180,65 @@ class DeeplabNode(Node):
     def _load_model(self, model_path: str) -> None:
         """
         Load the DeepLabV3-ResNet50 weights from disk.
-
-        Architecture matches the training script in AfterDawn:
-          • Pretrained backbone=False
-          • num_classes=21  (ImageNet head, replaced below)
-          • aux_loss=None
-          • classifier[4] replaced with Conv2d(256, 2, 1)  → 2-class output
-
-        Weights that begin with 'aux_classifier' are stripped to allow
-        strict loading after the head replacement.
+        Supports both PyTorch (.pth) and TensorRT (.engine) formats.
         """
         self.get_logger().info(f"🔄 Loading DeepLab weights from: {model_path}")
         try:
             self._device = "cuda" if torch.cuda.is_available() else "cpu"
+            self._is_tensorrt = str(model_path).endswith(".engine")
 
-            model = deeplabv3_resnet50(
-                pretrained=False,
-                num_classes=21,
-                aux_loss=None,
-            )
-            # Replace classification head: 256-ch feature → 2 classes
-            model.classifier[4] = nn.Conv2d(256, 2, kernel_size=1)
+            if self._is_tensorrt:
+                if not _TRT_AVAILABLE:
+                    raise RuntimeError("tensorrt python module is not installed, cannot load .engine")
+                if self._device != "cuda":
+                    raise RuntimeError("TensorRT requires CUDA device.")
 
-            state_dict = torch.load(model_path, map_location=self._device)
-            # Drop aux_classifier keys (not present in the 2-class head)
-            state_dict = {
-                k: v for k, v in state_dict.items()
-                if not k.startswith("aux_classifier")
-            }
-            model.load_state_dict(state_dict, strict=True)
-            model.to(self._device)
-            model.eval()
+                logger = trt.Logger(trt.Logger.WARNING)
+                trt.init_libnvinfer_plugins(logger, '')
 
-            self._model = model
-            self._model_ok = True
-            self.get_logger().info(
-                f"✅ DeepLab model loaded on {self._device.upper()}."
-            )
+                with open(model_path, "rb") as f:
+                    engine_data = f.read()
+
+                self._trt_runtime = trt.Runtime(logger)
+                self._model = self._trt_runtime.deserialize_cuda_engine(engine_data)
+                self._trt_context = self._model.create_execution_context()
+
+                # ── Read engine's compiled input shape ────────────────────
+                in_name = self._model.get_tensor_name(0)
+                trt_shape = tuple(self._model.get_tensor_shape(in_name))  # (1, C, H, W)
+                self._trt_input_h = trt_shape[2]
+                self._trt_input_w = trt_shape[3]
+
+                self._model_ok = True
+                self.get_logger().info(
+                    f"✅ DeepLab TensorRT engine loaded on {self._device.upper()}.\n"
+                    f"   Engine input shape : {trt_shape}  "
+                    f"({self._trt_input_h}×{self._trt_input_w})"
+                )
+
+            else:
+                model = deeplabv3_resnet50(
+                    pretrained=False,
+                    num_classes=21,
+                    aux_loss=None,
+                )
+                # Replace classification head: 256-ch feature → 2 classes
+                model.classifier[4] = nn.Conv2d(256, 2, kernel_size=1)
+
+                state_dict = torch.load(model_path, map_location=self._device)
+                # Drop aux_classifier keys (not present in the 2-class head)
+                state_dict = {
+                    k: v for k, v in state_dict.items()
+                    if not k.startswith("aux_classifier")
+                }
+                model.load_state_dict(state_dict, strict=True)
+                model.to(self._device)
+                model.eval()
+
+                self._model = model
+                self._model_ok = True
+                self.get_logger().info(f"✅ DeepLab PyTorch model loaded on {self._device.upper()}.")
+
         except Exception as exc:
             self.get_logger().error(
                 f"❌ Failed to load DeepLab model: {exc}\n"
@@ -267,18 +296,54 @@ class DeeplabNode(Node):
         Returns a binary mask (uint8, same size as input):
             0 = background
             1 = free path
-
-        Ported from FreepathDetector.infer_per_frame() / _infer_freepath_from_array()
-        in AfterDawn/Back-End/fast_api/services/navigation_detector_service.py
         """
         # BGR → RGB PIL for torchvision transforms
         rgb_pil = PILImage.fromarray(cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB))
 
-        img_t = self._infer_tf(rgb_pil).unsqueeze(0).to(self._device, non_blocking=True)
+        if self._is_tensorrt:
+            # Use the shape the engine was actually compiled with
+            resize_tf = transforms.Compose([
+                transforms.Resize(
+                    (self._trt_input_h, self._trt_input_w),
+                    interpolation=PILImage.BILINEAR,
+                ),
+                transforms.ToTensor(),
+                transforms.Normalize(
+                    mean=[0.485, 0.456, 0.406],
+                    std=[0.229, 0.224, 0.225],
+                ),
+            ])
+            img_t = resize_tf(rgb_pil).unsqueeze(0).to(self._device, non_blocking=True).contiguous()
+        else:
+            img_t = self._infer_tf(rgb_pil).unsqueeze(0).to(self._device, non_blocking=True).contiguous()
 
-        with torch.no_grad():
-            pred = self._model(img_t)["out"]              # (1, 2, H', W')
-            mask = torch.argmax(pred[0], dim=0).cpu().numpy()  # (H', W') int64
+        if self._is_tensorrt:
+            # Prepare output tensor (1, 2, H, W)
+            out_t = torch.empty((1, 2, img_t.shape[2], img_t.shape[3]), dtype=torch.float32, device=self._device).contiguous()
+            
+            stream = torch.cuda.current_stream().cuda_stream
+            
+            if hasattr(self._trt_context, 'set_tensor_address'):
+                # TRT 8.5+ / 10.x API
+                in_name = self._model.get_tensor_name(0)
+                out_name = self._model.get_tensor_name(1)
+                self._trt_context.set_input_shape(in_name, tuple(img_t.shape))
+                self._trt_context.set_tensor_address(in_name, img_t.data_ptr())
+                self._trt_context.set_tensor_address(out_name, out_t.data_ptr())
+                self._trt_context.execute_async_v3(stream_handle=stream)
+            else:
+                # TRT 8.4 and older API
+                in_name = self._model.get_binding_name(0)
+                self._trt_context.set_binding_shape(0, tuple(img_t.shape))
+                bindings = [int(img_t.data_ptr()), int(out_t.data_ptr())]
+                self._trt_context.execute_async_v2(bindings=bindings, stream_handle=stream)
+            
+            torch.cuda.synchronize()
+            mask = torch.argmax(out_t[0], dim=0).cpu().numpy()
+        else:
+            with torch.no_grad():
+                pred = self._model(img_t)["out"]              # (1, 2, H', W')
+                mask = torch.argmax(pred[0], dim=0).cpu().numpy()  # (H', W') int64
 
         # Resize prediction back to original frame dimensions
         mask_resized = cv2.resize(
@@ -379,7 +444,8 @@ def main(args=None) -> None:
         pass
     finally:
         node.destroy_node()
-        rclpy.shutdown()
+        if rclpy.ok():
+            rclpy.shutdown()
 
 
 if __name__ == "__main__":
