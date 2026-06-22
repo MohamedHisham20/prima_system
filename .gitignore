@@ -19,3 +19,4 @@ src/prima_conventional/prima_conventional/__pycache__
 src/prima_translator/prima_translator/Translator/__pycache__
 /src/prima_deeplab/prima_deeplab/__pycache__
 /src/prima_bringup/launch/__pycache__
+src/prima_deeplab
