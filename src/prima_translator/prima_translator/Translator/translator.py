@@ -36,8 +36,8 @@ class SceneTranslator:
         semantic_priority = self.params.get("semantic_priority", {})
         weights = self.params.get("weights", {})
         k_min = int(self.params.get("K_min", 1))
-        k_max = int(self.params.get("K_max", 5))
-        t_min = float(self.params.get("T_min", 0.0))
+        k_max = int(self.params.get("K_max", 3))
+        t_min = float(self.params.get("T_min", 0.001))
 
         self.depth_analyzer = DepthAnalyzer()
         self.mapper = Mapper(target_size=self.target_size, shapes=self.shapes, params=self.params)
