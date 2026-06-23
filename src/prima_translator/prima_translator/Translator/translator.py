@@ -36,8 +36,8 @@ class SceneTranslator:
         semantic_priority = self.params.get("semantic_priority", {})
         weights = self.params.get("weights", {})
         k_min = int(self.params.get("K_min", 1))
-        k_max = int(self.params.get("K_max", 5))
-        t_min = float(self.params.get("T_min", 0.0))
+        k_max = int(self.params.get("K_max", 3))
+        t_min = float(self.params.get("T_min", 0.001))
 
         self.depth_analyzer = DepthAnalyzer()
         self.mapper = Mapper(target_size=self.target_size, shapes=self.shapes, params=self.params)
@@ -96,13 +96,14 @@ class SceneTranslator:
             depth_m = detection.get("depth_m")
             if depth_m is not None:
                 # Direct scaling from YOLO depth (meters):
-                # 0 m → proximity 1.0, 5 m → proximity 0.0
-                proximity = float(np.clip(1.0 - (float(depth_m) / 5.0), 0.0, 1.0))
+                # 0.1 m (min sensor limit) → proximity ~0.95
+                # 2.0 m (or further)       → proximity 0.0
+                proximity = float(np.clip(1.0 - (float(depth_m) / 2.0), 0.0, 1.0))
                 depth_pixel = float(depth_m) * 1000.0
             else:
                 # No depth_m available — use neutral defaults.
                 depth_pixel = 2000.0
-                proximity = 0.5
+                proximity = 0.0  # unknown depth defaults to "far away/unimportant"
 
             class_weight = float(self.scene_selector.semantic_priority.get(class_name.lower(), 1.0))
 

@@ -34,12 +34,15 @@ class SceneSelector:
         semantic_norm = class_weight / max_sem
 
         denom = max(1e-6, w_dist + w_sem + w_conf + w_vel)
-        score = (
-            w_dist * proximity
-            + w_sem  * semantic_norm
-            + w_conf * confidence
-            + w_vel  * velocity_norm
-        ) / denom
+        if proximity==0:
+            score=0
+        else:
+            score = (
+                w_dist * proximity
+                + w_sem  * semantic_norm
+                + w_conf * confidence
+                + w_vel  * velocity_norm
+            ) / denom
         return float(np.clip(score, 0.0, 1.0))
 
     def select(self, enriched: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
