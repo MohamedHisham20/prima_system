@@ -35,6 +35,7 @@ import math
 import rclpy
 from rclpy.node import Node
 from rclpy.duration import Duration
+from rclpy.qos import QoSProfile, DurabilityPolicy
 
 # TF2
 import tf2_ros
@@ -72,10 +73,11 @@ goal_tolerance = 0.25
 #  curve-following heading rather than the raw diagonal angle.
 # ─────────────────────────────────────────────────────────────────────────────
 _DIRECTION_PROFILES: dict[str, tuple[float, float, float]] = {
-    "straight":     (2.5,  0.0,  0.0),
-    "forward_left": (2.0,  1.0,  0.5),   # +0.5 rad ≈ +29° (turning left)
-    "forward_right":(2.0, -1.0, -0.5),   # -0.5 rad ≈ -29° (turning right)
+    "straight":     ( 2.5,  0.0,  0.0),
+    "forward_left": (10.0,  5.0,  0.464),  # atan2(5, 10) ≈ 0.464 rad ≈ 26.6°
+    "forward_right":( 10.0, -5.0, -0.464),
 }
+
 
 _VALID_DIRECTIONS = list(_DIRECTION_PROFILES.keys())
 
@@ -152,6 +154,10 @@ class StartupGoalSetter(Node):
         # ── Guard flag ──────────────────────────────────────────────────
         self._goal_sent  = False
         self._active_goal = None
+
+        # ── Visualisation publisher (rviz only, latched) ─────────────────
+        _viz_qos = QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL)
+        self._goal_viz_pub = self.create_publisher(PoseStamped, '/startup_goal', _viz_qos)
 
         # ── Polling timer ───────────────────────────────────────────────
         self._poll_timer = self.create_timer(
@@ -232,6 +238,7 @@ class StartupGoalSetter(Node):
         # 5. Send the goal ───────────────────────────────────────────────
         self._active_goal = goal_map
         self._navigator.goToPose(self._active_goal)
+        self._goal_viz_pub.publish(self._active_goal)  # rviz visualisation only
         self._goal_sent = True
         self._poll_timer.cancel()
         self.get_logger().info("🚀  Navigation goal sent! Walk towards it.")

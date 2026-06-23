@@ -16,6 +16,7 @@ Panels:
         - /Local Costmap1
         - /Global Path1
         - /Local Path1
+        - /Startup Goal1
       Splitter Ratio: 0.5
     Tree Height: 700
   - Class: rviz_common/Views
@@ -177,7 +178,7 @@ Visualization Manager:
         Reliability Policy: Reliable
       Color: 0; 255; 0
       Line Style: Lines
-      Line Width: 0.05
+      Line Width: 0.30
       Offset:
         X: 0.0
         Y: 0.0
@@ -196,9 +197,9 @@ Visualization Manager:
         Durability Policy: Volatile
         History Policy: Keep Last
         Reliability Policy: Reliable
-      Color: 0; 0; 255
+      Color: 0; 120; 255
       Line Style: Lines
-      Line Width: 0.05
+      Line Width: 0.20
       Offset:
         X: 0.0
         Y: 0.0
@@ -214,6 +215,26 @@ Visualization Manager:
       Reference Frame: base_link
       Length: 0.5
       Radius: 0.05
+
+    # ── Startup Goal (from startup_goal_setter, latched) ─────────────────
+    - Class: rviz_default_plugins/Pose
+      Enabled: true
+      Name: Startup Goal
+      Topic:
+        Value: /startup_goal
+        Depth: 5
+        Durability Policy: Transient Local
+        History Policy: Keep Last
+        Reliability Policy: Reliable
+      Color: 255; 165; 0
+      Head Length: 0.6
+      Head Radius: 0.25
+      Shaft Length: 1.5
+      Shaft Radius: 0.12
+      Alpha: 1.0
+      Axes Length: 0.5
+      Axes Radius: 0.05
+      Shape: Arrow
 
     # ── Goal Pose (Navigation Target) ───────────────────────────────────
     - Class: rviz_default_plugins/Pose
